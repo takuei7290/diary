@@ -191,10 +191,15 @@ erDiagram
 |---|---|
 | 全部の表に `STRICT` を付ける | プログラムのまちがい（数字の欄に文字を入れる、など）を、保存するときにデータベースが止めてくれる。「全部の欄を NOT NULL」と同じく、おかしな値はデータベースの入口で止める。D1 とテストの `sqlite3` で同じに動くことを確かめた（下の「試した結果」） |
 | 使える型は `INTEGER`・`REAL`・`TEXT`・`BLOB`・`ANY` の 5 つだけ | `STRICT` の決まり。`DATE`・`DATETIME` は書けないので、日付・日時は `TEXT` にする（もともと日本時間の文字で保存すると決めている。[日時のタイムゾーン](#日時のタイムゾーン)） |
+| 番号の欄（`users.id`・`notebooks.id`・`entries.id`）は `INTEGER PRIMARY KEY AUTOINCREMENT` | ふつうの `INTEGER PRIMARY KEY` は、いちばん新しい行を消すと同じ番号をまた使う（下の「試した結果」）。日記は行ごと消し、番号を編集画面の URL（`/entries/3/edit`）と下書きの分け方（[下書きの自動保存](#下書きの自動保存)）に使うので、使い回すと「消して書き直した日記に、消した日記の下書きが出る」「履歴の URL が別の日記を指す」「バックアップから戻した日記と番号がぶつかる」が起きる。3 つの表で書き方をそろえる |
+
+整理券にたとえると、`INTEGER PRIMARY KEY` は「いま出ている最大の番号＋1」で出すので、最後の人が帰ると同じ番号がまた出る。`AUTOINCREMENT` は発券機のカウンター（`sqlite_sequence` という表）で出すので、一度出した番号は二度と出ない。
 
 | 選ばなかった案 | 選ばなかった理由 |
 |---|---|
 | `STRICT` を付けない | 型はただのラベルになり、ちがう型の値もだまって入る。まちがいに気づくのが、画面がおかしくなったあとになる |
+| 番号の欄を `INTEGER PRIMARY KEY`（`AUTOINCREMENT` なし）にする | SQLite の公式は、必要なければこちらをすすめている。でもこの設計は「行を消す」と「番号を URL・下書きに使う」の両方があるので、上の困ることが起きる |
+| `entries` だけ `AUTOINCREMENT` にする | 表によって書き方がちがい、「なぜここだけ？」になる。あとでユーザーやノートを消す機能を足すと、同じ問題が出る |
 
 #### 試した結果（手元の D1・wrangler 4.171.0 ／ Python 3.14.7・SQLite 3.53.1、2026-12-07）
 
@@ -211,6 +216,8 @@ D1 と `sqlite3` で、下の結果はすべて同じだった。
 | `DATE` という型を書く | 書ける。でも `20261207`（整数）もそのまま入る | 表を作れない（`unknown datatype "DATE"`） |
 | Python から `?` で `True`・`5.0` を渡す（`sqlite3`） | — | どちらも整数 `1`・`5` になって入る |
 | 型で断られたときのエラー | — | D1 は `SQLITE_CONSTRAINT_DATATYPE`。`sqlite3` は UNIQUE と同じ `IntegrityError` |
+| 番号を 1・2・3 と入れて 3 を消し、もう 1 行入れる（`INTEGER PRIMARY KEY`） | — | 新しい行は 3（使い回す） |
+| 同じことを `INTEGER PRIMARY KEY AUTOINCREMENT` で | — | 新しい行は 4（使い回さない）。`sqlite_sequence` に `b`・`4` が残った |
 
 - D1 では `sqlite_version()` が使えない（`not authorized`）。D1 の SQLite のバージョンは SQL では見られない
 - `sqlite3` は型のエラーも UNIQUE のエラーも `IntegrityError` なので、`sqlite3` 用の窓口は「`IntegrityError` なら UNIQUE」と決めつけず、メッセージが `UNIQUE constraint failed` を含むかを見る（[データベースの差しかえ方](#データベースの差しかえ方)）

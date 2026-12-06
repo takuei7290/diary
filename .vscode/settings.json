@@ -32,6 +32,7 @@
     "httpx",
     "starlette",
     "caplog",
-    "conftest"
+    "conftest",
+    "AUTOINCREMENT"
   ]
 }
