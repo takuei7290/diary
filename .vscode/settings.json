@@ -17,6 +17,7 @@
     "Argon",
     "timedelta",
     "endfor",
-    "popstate"
+    "popstate",
+    "fastapi"
   ]
 }
