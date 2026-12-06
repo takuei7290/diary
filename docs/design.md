@@ -669,7 +669,7 @@ Web アプリでほぼ必ず対策する攻撃。具体的なやり方は技術�
 
 | 週 | # | やること | ブランチの例 | 関係する完成の条件 |
 |---|---|---|---|---|
-| 1 週目（12/5〜12/11） | 1 | 土台：uv・pytest・ruff・cSpell 辞書・`.gitignore` の追加 | `chore/setup` | |
+| 1 週目（12/5〜12/11） | 1 | 土台：uv・pytest・ruff・cSpell 辞書の追加 | `chore/setup` | |
 | | 2 | CI：GitHub Actions（pytest・ruff）・依存ライブラリの更新・README のバッジ → CI が緑になったら main を保護 | `ci/github-actions` | |
 | | 3 | 公開先を試す：最小のアプリと表 1 つを公開先に置き、無料で動くか確かめる | `chore/try-deploy`（試したら捨ててもよい） | |
 | | ― | 設計（後半）：技術選定・ディレクトリ構成・モジュール設計・テスト方針・環境構成・CD・未決事項 | main 直（ドキュメント） | |
@@ -707,13 +707,30 @@ Web アプリでほぼ必ず対策する攻撃。具体的なやり方は技術�
 
 決まっていること:
 
-- Python
-- パッケージ管理は uv
-- テストは pytest、チェックは ruff
+| 項目 | 決めたこと | メモ |
+|---|---|---|
+| 言語 | Python 3.12 | 公開先で使えるバージョンを #3 で確かめて見直す。変えるときは `.python-version` と `pyproject.toml` の `requires-python` の 2 か所を直す |
+| パッケージ管理 | uv | `uv.lock` もコミットし、手元と CI で同じバージョンを使う |
+| テスト | pytest | テストは `tests/` に置く（`testpaths`） |
+| チェック・整形 | ruff | 初期設定に `DTZ` を足す。タイムゾーンなしの日時（`datetime.now()` など）を書くと止まる。「今日」を日本時間で判断する必要があるため |
+| スペルチェック | cSpell（VS Code の拡張機能） | エディタで波線を出すだけで、CI では動かさない。表の欄の名前のスペルミスを、表を作る前に見つけるため。辞書の単語の順番は気にしない |
+| エディタの設定 | `.vscode/settings.json` | 保存すると ruff で整形する |
 
 ## ディレクトリ構成
 
 （公開先を試したあとに決める）
+
+今あるもの（#1 の時点）:
+
+```text
+diary/
+├── .vscode/settings.json  # 保存時の整形・cSpell の辞書
+├── docs/design.md         # 設計（このファイル）
+├── tests/test_smoke.py    # pytest が動くか確かめるだけのテスト。本物のテストができたら消す
+├── .python-version        # 使う Python のバージョン
+├── pyproject.toml         # 依存ライブラリ・ruff・pytest の設定
+└── uv.lock                # 入れたライブラリの正確なバージョン
+```
 
 ## モジュール設計
 
