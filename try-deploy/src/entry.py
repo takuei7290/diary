@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
-from html import escape
 
+from pages import render_memos_page
 from workers import Response, WorkerEntrypoint
 
 JST = timezone(timedelta(hours=9))
@@ -27,23 +27,5 @@ class Default(WorkerEntrypoint):
         result = await self.env.DB.prepare(
             "SELECT body, created_at FROM memos ORDER BY id DESC"
         ).run()
-        items = ""
-        for row in result.results:
-            items += f"<li>{escape(row['body'])}（{row['created_at']}）</li>"
-        html = f"""<!doctype html>
-<html lang="ja">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>try-deploy</title>
-</head>
-<body>
-<h1>メモ</h1>
-<form method="post">
-<textarea name="body"></textarea>
-<button>保存</button>
-</form>
-<ul>{items}</ul>
-</body>
-</html>"""
+        html = render_memos_page(result.results)
         return Response(html, headers={"Content-Type": "text/html; charset=utf-8"})
