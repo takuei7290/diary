@@ -1,0 +1,7 @@
+{
+  "[python]": {
+    "editor.defaultFormatter": "charliermarsh.ruff",
+    "editor.formatOnSave": true
+  },
+  "cSpell.words": ["Hyperdrive", "pyproject", "pytest", "testpaths"]
+}
