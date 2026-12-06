@@ -665,14 +665,15 @@ Web アプリでほぼ必ず対策する攻撃。具体的なやり方は技術�
 
 ### 順番
 
-1 つの # が 1 つの Issue・1 つの PR になる大きさを目安にする。機能を作るときは、テストも同じ PR で書く。
+1 つの # が 1 つの Issue・1 つの PR になる大きさを目安にする。機能を作るときは、テストと design.md の更新も同じ PR に入れる。
+main は保護しているので（[CI / CD](#ci--cd)）、ドキュメントだけの変更も `docs/` ブランチの PR にする。
 
 | 週 | # | やること | ブランチの例 | 関係する完成の条件 |
 |---|---|---|---|---|
 | 1 週目（12/5〜12/11） | 1 | 土台：uv・pytest・ruff・cSpell 辞書の追加 | `chore/setup` | |
 | | 2 | CI：GitHub Actions（pytest・ruff）・依存ライブラリの更新・README のバッジ → CI が緑になったら main を保護 | `ci/github-actions` | |
 | | 3 | 公開先を試す：最小のアプリと表 1 つを公開先に置き、無料で動くか確かめる | `chore/try-deploy`（試したら捨ててもよい） | |
-| | ― | 設計（後半）：技術選定・ディレクトリ構成・モジュール設計・テスト方針・環境構成・CD・未決事項 | main 直（ドキュメント） | |
+| | ― | 設計（後半）：技術選定・ディレクトリ構成・モジュール設計・テスト方針・環境構成・CD・未決事項 | `docs/design-phase2` | |
 | | ― | 機能を Issue に分ける（#4 以降） | ― | |
 | 2 週目（12/12〜12/18） | 4 | アプリの骨組み・表を作る（マイグレーション）・アカウントを作るコマンド | `feature/skeleton` | |
 | | 5 | CD・本番環境（本番のデータベース・秘密情報の置き場所） | `ci/deploy` | 9 |
@@ -715,15 +716,20 @@ Web アプリでほぼ必ず対策する攻撃。具体的なやり方は技術�
 | チェック・整形 | ruff | 初期設定に `DTZ` を足す。タイムゾーンなしの日時（`datetime.now()` など）を書くと止まる。「今日」を日本時間で判断する必要があるため |
 | スペルチェック | cSpell（VS Code の拡張機能） | エディタで波線を出すだけで、CI では動かさない。表の欄の名前のスペルミスを、表を作る前に見つけるため。辞書の単語の順番は気にしない |
 | エディタの設定 | `.vscode/settings.json` | 保存すると ruff で整形する |
+| CI | GitHub Actions | 公開リポジトリなら無料。中身は [CI / CD](#ci--cd) |
+| 依存ライブラリの更新 | Dependabot | GitHub に付いていて無料。中身は [CI / CD](#ci--cd) |
 
 ## ディレクトリ構成
 
 （公開先を試したあとに決める）
 
-今あるもの（#1 の時点）:
+今あるもの（#2 の時点）:
 
 ```text
 diary/
+├── .github/
+│   ├── workflows/ci.yml   # CI（pytest・ruff）
+│   └── dependabot.yml     # 依存ライブラリ・Actions の更新
 ├── .vscode/settings.json  # 保存時の整形・cSpell の辞書
 ├── docs/design.md         # 設計（このファイル）
 ├── tests/test_smoke.py    # pytest が動くか確かめるだけのテスト。本物のテストができたら消す
@@ -763,11 +769,67 @@ diary/
 
 ## CI / CD
 
-| | 内容 | いつ決める |
+| | 内容 | 状態 |
 |---|---|---|
-| CI | PR ごとに pytest・`ruff check`・`ruff format --check` を GitHub Actions で実行する | 土台の Step で作る |
-| CD | main にマージしたら自動で公開する | 公開先を試したあと |
-| 依存ライブラリの更新 | 使っているライブラリに穴が見つかったとき、更新の PR を自動で作る（Dependabot など） | CI の Step で決める |
+| CI | PR ごと・main への push ごとに、pytest・ruff を GitHub Actions で実行する | #2 で作った |
+| 依存ライブラリの更新 | Dependabot が更新の PR を自動で作る | #2 で作った |
+| main の保護 | CI が緑の PR からしか main に入れない | #2 で設定した |
+| CD | main にマージしたら自動で公開する | 公開先を試したあとに決める |
+
+### CI（`.github/workflows/ci.yml`）
+
+| 項目 | 決めたこと | 理由 |
+|---|---|---|
+| 動くとき | PR のとき・main に push されたとき | PR で確かめ、マージ後の main も緑か確かめる（README のバッジは main の結果を出す） |
+| ジョブ | `check` 1 つ（`ubuntu-latest`・制限時間 10 分） | 公開先に近い Linux で動かす。ふだんは 10 秒ほどで終わる。`check` は main の保護で指定しているので、名前を変えるときは保護の設定も直す |
+| 手順 | checkout → setup-uv → `uv sync --locked` → `uv run ruff check .` → `uv run ruff format --check .` → `uv run pytest` | 手元のチェックと同じコマンド。速いものから先に実行し、途中で失敗したらそこで止まる |
+| Python のバージョン | 書かない（uv が `.python-version` を読む） | バージョンを書く場所を 1 か所にする |
+| `--locked` | `uv.lock` と `pyproject.toml` が食い違っていたら止める | `uv lock` の打ち忘れに PR で気づく。手元と CI で同じバージョンを使う |
+| 権限 | `contents: read`。checkout は `persist-credentials: false` | CI に渡る鍵（トークン）を「読むだけ」にし、ディスクにも残さない |
+| アクションの指定 | SHA で固定し、版をコメントで書く（例: `@3d3c…b1 # v7.0.1`） | タグは中身を差し替えられることがある。SHA は差し替えられない。更新は Dependabot が行う |
+| キャッシュ | 書かない | setup-uv が GitHub のサーバーでは自動で効かせる |
+
+あとで足すかもしれないもの:
+
+| もの | 足すとき |
+|---|---|
+| `concurrency`（同じ PR の古い実行を取り消す） | テストが長くなってきたら |
+| 制限時間の見直し | 実行時間が数分になってきたら |
+
+### 依存ライブラリの更新（Dependabot）
+
+| しくみ | 設定する場所 | 動き |
+|---|---|---|
+| バージョン更新 | `.github/dependabot.yml` | 毎週月曜に新しい版を見て、更新の PR を作る。出てから 3 日たった版だけが対象（何も書かないときの決まり） |
+| セキュリティ更新 | Settings（Dependabot alerts・security updates を ON） | 使っている版に穴が見つかったら、週を待たずに知らせて PR を作る |
+
+| 見張るもの | `package-ecosystem` | コミットの頭（`prefix`） |
+|---|---|---|
+| Python のライブラリ（`pyproject.toml`・`uv.lock`） | `uv` | `chore` |
+| CI の部品（`ci.yml` の checkout・setup-uv） | `github-actions` | `ci` |
+
+- Dependabot の PR でも CI が動く。緑なら中身を見てマージ、赤なら何が変わったかを確かめる
+- 自動ではマージしない
+- PR が多くなってきたら、`groups` でまとめることを考える
+
+### README のバッジ
+
+- `ci.yml/badge.svg?branch=main` で、main の CI の結果を出す（作業中のブランチや Dependabot の PR の結果は出さない）
+
+### main の保護（ルールセット `protect-main`）
+
+| ルール | 設定 | 理由 |
+|---|---|---|
+| 対象 | デフォルトのブランチ（main） | |
+| Restrict deletions | ON | main を消す事故を防ぐ |
+| Block force pushes | ON | 履歴を書き換える事故を防ぐ |
+| Require a pull request before merging | ON。承認は 0 人、マージは Merge commit だけ | main には PR からしか入れない。1 人で作っているので承認は求めない（自分の PR は自分で承認できない） |
+| Require status checks to pass | ON。`check`（GitHub Actions） | CI が緑でないとマージできない |
+| Require branches to be up to date | OFF | 1 人で作っていて、同じファイルを同時にいじる PR はまれ。人や PR が増えたら考える |
+| 通り抜け（Bypass list） | だれも入れない | 管理者（自分）も含めて、main に入るものは必ず PR・CI を通す。ドキュメントだけの変更も `docs/` ブランチの PR にする |
+
+- 準備していないもの（code scanning・deployments など）を必須にすると、PR がマージできなくなるので ON にしない
+- CD を作るとき（#5）に、「公開が成功すること」を必須にするかを考える
 
 ## 運用手順
 
