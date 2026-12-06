@@ -23,6 +23,9 @@
     "timespec",
     "Pyodide",
     "executescript",
-    "pythonpath"
+    "pythonpath",
+    "fetchone",
+    "lastrowid",
+    "monkeypatch"
   ]
 }
