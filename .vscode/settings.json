@@ -35,6 +35,7 @@
     "conftest",
     "AUTOINCREMENT",
     "setlimit",
-    "HSTS"
+    "HSTS",
+    "OWASP"
   ]
 }
