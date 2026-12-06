@@ -6,6 +6,7 @@ dependencies = []
 
 [dependency-groups]
 dev = [
+    "httpx2>=2.18.0",
     "pytest>=9.2.0",
     "ruff>=0.17.6",
 ]
@@ -15,3 +16,5 @@ extend-select = ["DTZ"]
 
 [tool.pytest]
 testpaths = ["tests"]
+pythonpath = ["src"]
+anyio_mode = "auto"
