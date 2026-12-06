@@ -34,6 +34,7 @@
     "caplog",
     "conftest",
     "AUTOINCREMENT",
-    "setlimit"
+    "setlimit",
+    "HSTS"
   ]
 }
