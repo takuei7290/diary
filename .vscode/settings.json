@@ -21,6 +21,7 @@
     "fastapi",
     "isoformat",
     "timespec",
-    "Pyodide"
+    "Pyodide",
+    "executescript"
   ]
 }
