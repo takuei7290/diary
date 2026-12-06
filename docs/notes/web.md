@@ -7,6 +7,7 @@
 - [Web ページと API のちがい](#web-ページと-api-のちがい)
 - [SPA とサーバーで HTML を作るやり方](#spa-とサーバーで-html-を作るやり方)
 - [かかる時間で中身がばれる（タイミング攻撃）](#かかる時間で中身がばれるタイミング攻撃)
+- [Cookie](#cookie)
 
 ## HTML のフォームで値を送る
 
@@ -158,4 +159,38 @@ window.addEventListener("popstate", () => render(location.pathname));
 ```python
 stored == computed                      # ちがう所で止まる → 時間がゆれる
 hmac.compare_digest(stored, computed)   # いつも最後まで比べる → 時間が同じ
+```
+
+## Cookie
+
+**結論**: Cookie は、サーバーがブラウザに「持っていて」と渡す小さなメモ。ブラウザは、そのあとのリクエストのたびに自動でメモを付けて送る。ログインの印を持たせるのに使う。
+
+**理由**
+
+- HTTP は毎回その場かぎりのやりとりなので、サーバーは「さっきログインした人」を覚えていない。だからブラウザにメモを持たせる
+- たとえ: レストランのクロークの番号札。札（Cookie）には番号だけ書き、コート（くわしい中身）はお店の奥（サーバー）に置く
+
+| 順番 | 動き |
+|---|---|
+| 1 | サーバーが `Set-Cookie` ヘッダーでメモを渡す |
+| 2 | ブラウザがメモを保存する |
+| 3 | ブラウザが、そのあとのリクエストに `Cookie` ヘッダーで自動でメモを付ける（JavaScript はいらない） |
+
+| 設定 | 意味 |
+|---|---|
+| `Max-Age` | 何秒持っておくか |
+| `HttpOnly` | JavaScript から読めない（XSS で盗まれにくい） |
+| `Secure` | HTTPS のときだけ送る |
+| `SameSite=lax` | ほかのサイトからの送信には付けない（CSRF 対策） |
+| `Path=/` | このサイトのどの URL にも送る |
+
+**例**
+
+```python
+response.set_cookie("session", "abc123", max_age=30 * 24 * 3600,
+                    httponly=True, secure=True, samesite="lax")
+```
+
+```text
+Set-Cookie: session=abc123; HttpOnly; Max-Age=2592000; Path=/; SameSite=lax; Secure
 ```
