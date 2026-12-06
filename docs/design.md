@@ -1069,24 +1069,55 @@ Cloudflare Workers（Python）＋ D1 に、メモを書いて読むだけの小�
 
 ## ディレクトリ構成
 
-（設計の後半で決める）
-
-今あるもの（#3 の時点）:
+アプリは diary のいちばん上（ルート）に置く。`pyproject.toml`・`uv.lock` は 1 つだけにする。
+`★` は #4 以降に増えるもの。
 
 ```text
 diary/
 ├── .github/
-│   ├── workflows/ci.yml   # CI（pytest・ruff）
-│   └── dependabot.yml     # 依存ライブラリ・Actions の更新
-├── .vscode/settings.json  # 保存時の整形・cSpell の辞書
+│   ├── workflows/ci.yml      # CI（pytest・ruff）
+│   └── dependabot.yml        # 依存ライブラリ・Actions の更新
+├── .vscode/settings.json     # 保存時の整形・cSpell の辞書
 ├── docs/
-│   ├── design.md          # 設計（このファイル）
-│   └── notes/             # 質問メモ（web.md・database.md）
-├── tests/test_smoke.py    # pytest が動くか確かめるだけのテスト。本物のテストができたら消す
-├── .python-version        # 使う Python のバージョン
-├── pyproject.toml         # 依存ライブラリ・ruff・pytest の設定
-└── uv.lock                # 入れたライブラリの正確なバージョン
+│   ├── design.md             # 設計（このファイル）
+│   └── notes/                # 質問メモ（web.md・database.md）
+├── src/                      # ★ Workers に送るもの（アプリのコード）
+│   ├── entry.py              # ★ 入り口（wrangler.jsonc の main）。Workers とつなぐだけの薄いファイル
+│   ├── diary/                # ★ アプリの中身（ルール・データベースの処理・画面）。分け方は「モジュール設計」
+│   └── templates/            # ★ Jinja2 の HTML のひな形
+├── public/                   # ★ CSS・JavaScript・PWA のアイコンなど、そのまま配るファイル
+├── migrations/               # ★ 表を作る・変える SQL のファイル（0001_create_users.sql …）
+├── scripts/                  # ★ 手元で打つ運用のコマンド（アカウントを作る、など）
+├── tests/                    # pytest のテスト（test_smoke.py は本物のテストができたら消す）
+├── wrangler.jsonc            # ★ Workers の設定（compatibility_date・D1 のつなぎ先など）
+├── package.json              # ★ wrangler（Node の道具）のバージョンを固定する
+├── package-lock.json         # ★ wrangler の正確なバージョン
+├── .python-version           # 使う Python のバージョン
+├── pyproject.toml            # 依存ライブラリ・ruff・pytest の設定
+└── uv.lock                   # 入れたライブラリの正確なバージョン
 ```
+
+| フォルダ・ファイル | なぜ分けるか |
+|---|---|
+| `src/` | Workers に送るのはここだけ。テスト・ドキュメント・運用のコマンドを本番に送らない（#3 でも `src/` の中のテンプレートが一緒に送れた） |
+| `src/entry.py` と `src/diary/` | `from workers import ...` は Workers の中でしか動かない（[テストのしかた](#テストのしかた)）。それを使うのは `entry.py` だけにして、`diary/` はふつうの pytest でテストできるようにする |
+| `src/diary/`（1 つの包みにまとめる） | ファイルを `src/` に直接並べると、`calendar.py` のような名前が Python に元からある `calendar` とぶつかる。`diary.calendar` のように包みの名前を付けると、ぶつからない |
+| `public/` | アプリ（Python）を通さずに配れるので速い。配り方は画面・PWA を作るときに確かめる |
+| `migrations/` | [マイグレーションの道具](#マイグレーションの道具) |
+| `scripts/` | 本番には送らず、手元から使うだけのもの |
+
+#4 でやること:
+
+| やること | 理由 |
+|---|---|
+| 最初に、`src/diary/` の中のファイルを Workers の中で import できるか確かめる | #3 は `src/` に直接並べていて、包み（フォルダ）の中は試していない。だめなら `src/` に直接並べ、名前がぶつからないようにする |
+| `pyproject.toml` の pytest の設定に `pythonpath = ["src"]` を足す | テストから `diary` を import できるようにする（#3 と同じ） |
+| `.gitignore` に `.wrangler/`（手元の D1 の中身）・`node_modules/` を足す。ほかに出てきたものも見て足す | 手元で動かすとできるもので、コミットしない |
+| Dependabot に npm（`package.json` の wrangler）を足す | 今は Python と Actions だけを見ている |
+
+| 選ばなかった案 | 選ばなかった理由 |
+|---|---|
+| サブフォルダ（`app/` など）に、別のプロジェクトとして置く（#3 の `try-deploy/` と同じ） | `pyproject.toml`・`uv.lock` が 2 つになり、CI・Dependabot も 2 か所を見るように書き足すことになる。1 つのリポジトリにアプリが何個もあるときの形で、アプリが 1 つの diary には合わない |
 
 ## モジュール設計
 
