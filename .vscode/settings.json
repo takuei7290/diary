@@ -30,6 +30,7 @@
     "anyio",
     "asyncio",
     "httpx",
-    "starlette"
+    "starlette",
+    "caplog"
   ]
 }
