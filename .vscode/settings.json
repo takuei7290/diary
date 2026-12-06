@@ -18,6 +18,8 @@
     "timedelta",
     "endfor",
     "popstate",
-    "fastapi"
+    "fastapi",
+    "isoformat",
+    "timespec"
   ]
 }
