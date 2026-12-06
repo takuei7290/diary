@@ -192,6 +192,21 @@ erDiagram
 | 全部の表に `STRICT` を付ける | プログラムのまちがい（数字の欄に文字を入れる、など）を、保存するときにデータベースが止めてくれる。「全部の欄を NOT NULL」と同じく、おかしな値はデータベースの入口で止める。D1 とテストの `sqlite3` で同じに動くことを確かめた（下の「試した結果」） |
 | 使える型は `INTEGER`・`REAL`・`TEXT`・`BLOB`・`ANY` の 5 つだけ | `STRICT` の決まり。`DATE`・`DATETIME` は書けないので、日付・日時は `TEXT` にする（もともと日本時間の文字で保存すると決めている。[日時のタイムゾーン](#日時のタイムゾーン)） |
 | 番号の欄（`users.id`・`notebooks.id`・`entries.id`）は `INTEGER PRIMARY KEY AUTOINCREMENT` | ふつうの `INTEGER PRIMARY KEY` は、いちばん新しい行を消すと同じ番号をまた使う（下の「試した結果」）。日記は行ごと消し、番号を編集画面の URL（`/entries/3/edit`）と下書きの分け方（[下書きの自動保存](#下書きの自動保存)）に使うので、使い回すと「消して書き直した日記に、消した日記の下書きが出る」「履歴の URL が別の日記を指す」「バックアップから戻した日記と番号がぶつかる」が起きる。3 つの表で書き方をそろえる |
+| 日付・日時の欄は `TEXT` に `CHECK` を付けて、形まで確かめる（下の SQL） | `TEXT` だとどんな文字でも入る。`isoformat` し忘れて `datetime` をそのまま渡すと、`sqlite3` は警告だけ出して `2026-12-07 08:00:00.123456+09:00`（`T` でなく空白、マイクロ秒つき）を入れる。空白の形と `T` の形を文字で比べると順番がくるい、`expires_at > ?` のような比べ方がエラーにならずにまちがう。目に見えないまちがいなので、データベースで止める |
+| `CHECK` に `GLOB`・`LIKE` を使わない | D1 は `GLOB`・`LIKE` の条件が 50 文字までで、長い `GLOB` で形を確かめようとすると、`sqlite3` では通るのに D1 では書きこみ自体が断られる |
+
+```sql
+-- 日付（entry_date）
+entry_date TEXT NOT NULL CHECK (entry_date IS date(entry_date)),
+-- 日時（created_at・updated_at・expires_at・locked_until。同じ形を欄ごとに書く）
+created_at TEXT NOT NULL CHECK (
+  substr(created_at, 20) = '+09:00'
+  AND substr(created_at, 1, 19) IS strftime('%Y-%m-%dT%H:%M:%S', substr(created_at, 1, 19))
+),
+```
+
+- 意味は「SQLite に一度日付（日時）として読ませて、同じ文字に戻るか」。`2026/12/07`・`2026-02-30`（`date()` は 3 月 2 日に直してしまう）・空白区切り・マイクロ秒つき・`+00:00`・`25:00` は、どれも元の文字に戻らないので断られる
+- `=` でなく `IS` で比べる。`date('2026/12/07')` は `NULL` を返し、`NULL` との `=` は「わからない」になる。`CHECK` は「わからない」をだめと見なさないので、`=` だと通ってしまう
 
 整理券にたとえると、`INTEGER PRIMARY KEY` は「いま出ている最大の番号＋1」で出すので、最後の人が帰ると同じ番号がまた出る。`AUTOINCREMENT` は発券機のカウンター（`sqlite_sequence` という表）で出すので、一度出した番号は二度と出ない。
 
@@ -200,6 +215,7 @@ erDiagram
 | `STRICT` を付けない | 型はただのラベルになり、ちがう型の値もだまって入る。まちがいに気づくのが、画面がおかしくなったあとになる |
 | 番号の欄を `INTEGER PRIMARY KEY`（`AUTOINCREMENT` なし）にする | SQLite の公式は、必要なければこちらをすすめている。でもこの設計は「行を消す」と「番号を URL・下書きに使う」の両方があるので、上の困ることが起きる |
 | `entries` だけ `AUTOINCREMENT` にする | 表によって書き方がちがい、「なぜここだけ？」になる。あとでユーザーやノートを消す機能を足すと、同じ問題が出る |
+| 日付・日時の欄は `TEXT` だけにして、形は `clock.py` にまかせる | SQL は短くなるが、うっかりがあるとエラーにならずに比べ方がまちがい、気づくのがずっと後になる |
 
 #### 試した結果（手元の D1・wrangler 4.171.0 ／ Python 3.14.7・SQLite 3.53.1、2026-12-07）
 
@@ -218,6 +234,9 @@ D1 と `sqlite3` で、下の結果はすべて同じだった。
 | 型で断られたときのエラー | — | D1 は `SQLITE_CONSTRAINT_DATATYPE`。`sqlite3` は UNIQUE と同じ `IntegrityError` |
 | 番号を 1・2・3 と入れて 3 を消し、もう 1 行入れる（`INTEGER PRIMARY KEY`） | — | 新しい行は 3（使い回す） |
 | 同じことを `INTEGER PRIMARY KEY AUTOINCREMENT` で | — | 新しい行は 4（使い回さない）。`sqlite_sequence` に `b`・`4` が残った |
+| `GLOB` の条件の長さ | — | D1 は 50 文字まで。51 文字で `LIKE or GLOB pattern too complex`。`sqlite3` は初期値 50,000 文字 |
+| 上の日付・日時の `CHECK` に、正しい形 1 つとまちがった形 11 通りを入れる | — | 正しい形だけ入り、11 通りはすべて `CHECK constraint failed` |
+| 日付の `CHECK` を `d = date(d)` で書き、`2026/12/07` を入れる | — | 入ってしまった（`IS` なら断る） |
 
 - D1 では `sqlite_version()` が使えない（`not authorized`）。D1 の SQLite のバージョンは SQL では見られない
 - `sqlite3` は型のエラーも UNIQUE のエラーも `IntegrityError` なので、`sqlite3` 用の窓口は「`IntegrityError` なら UNIQUE」と決めつけず、メッセージが `UNIQUE constraint failed` を含むかを見る（[データベースの差しかえ方](#データベースの差しかえ方)）
@@ -226,7 +245,7 @@ D1 と `sqlite3` で、下の結果はすべて同じだった。
 
 | # | 確かめること | いつ | だめだったら |
 |---|---|---|---|
-| 1 | 本番の D1（`--remote`）でも、`STRICT` の表を作れて、型のちがう値を断るか | #4 で本番の D1 に最初の表を作るとき | 本番はまだ空なので、`STRICT` を外したマイグレーションで作り直す |
+| 1 | 本番の D1（`--remote`）でも、`STRICT` の表を作れて、型のちがう値・形のちがう日付や日時を断るか | #4 で本番の D1 に最初の表を作るとき | 本番はまだ空なので、断らなかった方の書き方を見直して作り直す |
 
 ### 外部キーの動き（指している先を消したとき）
 
@@ -1467,12 +1486,12 @@ Cookie を付けるのは、`app.py` に置く **ミドルウェア**（すべ�
 |---|---|
 | メモリの中（`":memory:"`）に作る | 速い。ファイルが残らず、後片づけがいらない |
 | テストごとに新しく作る（fixture の初期値のまま） | テストどうしが影響しない（前のテストで入れた日記が、次のテストの「1 日 1 件」に引っかかる、などが起きない）。作るのは 1 回 1 ミリ秒くらいで、遅くならない（下の「試した結果」） |
-| `sqlite3` 用の窓口は、`sqlite3.connect(":memory:", check_same_thread=False)` でつなぎ、すぐに `PRAGMA foreign_keys = ON` を打つ | `TestClient` はアプリを別のスレッドで動かすので、初期値のままだと URL のテストで使えない。外部キーは D1 だと初期値で確かめるが、`sqlite3` は確かめない。そろえないと、D1 なら断られる書きこみがテストでは通ってしまう。窓口の中でやれば、テストを書く人が忘れない |
+| `sqlite3` 用の窓口は、`sqlite3.connect(":memory:", check_same_thread=False)` でつなぎ、すぐに `PRAGMA foreign_keys = ON` と `conn.setlimit(sqlite3.SQLITE_LIMIT_LIKE_PATTERN_LENGTH, 50)` を打つ | `TestClient` はアプリを別のスレッドで動かすので、初期値のままだと URL のテストで使えない。外部キーは D1 だと初期値で確かめるが、`sqlite3` は確かめない。`GLOB`・`LIKE` の条件は D1 だと 50 文字までだが、`sqlite3` は 50,000 文字まで通す（[データ型](#データ型)）。そろえないと、D1 なら断られる書きこみがテストでは通ってしまう。窓口の中でやれば、テストを書く人が忘れない |
 | 表は `migrations/` の SQL を番号順に `executescript` で当てて作る | 本番と同じ表になる |
 | テストに要るデータ（ユーザー 2 人・ノート・メンバー）は、fixture かテストの中で入れる。`migrations/` には入れない | `migrations/` は本番にも当たるので、テスト用のユーザーが本番に入ってしまう |
 
 - `check_same_thread=False` でも、`TestClient` はリクエストを 1 つずつ順番に処理するので、2 つのスレッドから同時には使われない
-- 外部キーのほかにも D1 と `sqlite3` で初期値のちがう設定がないかは、#4 で窓口を作るときに `PRAGMA` を見比べる
+- 外部キー・`GLOB` の長さのほかにも D1 と `sqlite3` で初期値のちがう設定がないかは、#4 で窓口を作るときに `PRAGMA` を見比べる
 
 | 選ばなかった案 | 選ばなかった理由 |
 |---|---|
@@ -1487,6 +1506,7 @@ Cookie を付けるのは、`app.py` に置く **ミドルウェア**（すべ�
 | 表 5 つの SQL を当ててデータベースを作り、捨てる、を 500 回 | 0.36 秒 |
 | 外部キーの初期値（`PRAGMA foreign_keys`） | D1 は 1（存在しない `user_id` を入れると `FOREIGN KEY constraint failed`）。`sqlite3` は 0（そのまま入った） |
 | `sqlite3` で、つないだ直後に `PRAGMA foreign_keys = ON` を打つ | D1 と同じく断った。`ON DELETE CASCADE` も動いた |
+| `sqlite3` で `setlimit(SQLITE_LIMIT_LIKE_PATTERN_LENGTH, 50)` を打つ | 50 文字の `GLOB` は通り、51 文字は D1 と同じく `LIKE or GLOB pattern too complex` で断った |
 
 ### テストのファイルの分け方・名前
 

@@ -33,6 +33,7 @@
     "starlette",
     "caplog",
     "conftest",
-    "AUTOINCREMENT"
+    "AUTOINCREMENT",
+    "setlimit"
   ]
 }
