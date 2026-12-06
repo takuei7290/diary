@@ -26,6 +26,10 @@
     "pythonpath",
     "fetchone",
     "lastrowid",
-    "monkeypatch"
+    "monkeypatch",
+    "anyio",
+    "asyncio",
+    "httpx",
+    "starlette"
   ]
 }

@@ -734,7 +734,7 @@ main は保護しているので（[CI / CD](#ci--cd)）、ドキュメントだ
 |---|---|---|
 | 言語 | Python 3.14（手元・CI・Workers でそろえる） | 今の手元・CI は 3.12。#4 で 3.14 に変える。中身は [言語のバージョン](#言語のバージョン) |
 | パッケージ管理 | uv | `uv.lock` もコミットし、手元と CI で同じバージョンを使う |
-| テスト | pytest | テストは `tests/` に置く（`testpaths`） |
+| テスト | pytest ＋ anyio のプラグイン（`anyio_mode = "auto"`）＋ `httpx2` | テストは `tests/` に置く（`testpaths`）。中身は [テスト方針](#テスト方針) |
 | チェック・整形 | ruff | 初期設定に `DTZ` を足す。タイムゾーンなしの日時（`datetime.now()` など）を書くと止まる。「今日」を日本時間で判断する必要があるため |
 | スペルチェック | cSpell（VS Code の拡張機能） | エディタで波線を出すだけで、CI では動かさない。表の欄の名前のスペルミスを、表を作る前に見つけるため。辞書の単語の順番は気にしない |
 | エディタの設定 | `.vscode/settings.json` | 保存すると ruff で整形する |
@@ -1368,6 +1368,32 @@ Cookie を付けるのは、`app.py` に置く **ミドルウェア**（すべ�
 
 - 何をテストするか（ルール・URL ごとの動き・権限 など）
 - テスト用のデータベースをどう用意するか
+- テストのファイルの分け方・名前
+
+### テストの道具
+
+ルール・データベースの窓口・PBKDF2 は、どれも `await` で呼ぶ（[データベースの差しかえ方](#データベースの差しかえ方)）。`async def` の関数を動かすには **イベントループ**（`await` で待っている仕事を順番に回す係）が要るが、pytest にはないので、プラグインを使う。
+
+| 決めたこと | 理由 |
+|---|---|
+| `TestClient` には `httpx2` を使う。開発用（`uv add --dev httpx2`）で入れ、`httpx` は入れない | starlette の `TestClient` は先に `httpx2` を探し、`httpx` だと「非推奨」と警告する（下の「試した結果」）。いつか starlette の更新で動かなくなる見こみ。開発用なので Cloudflare には送られない |
+| 非同期のテストは、anyio のプラグインを `anyio_mode = "auto"` で使う（`pyproject.toml` の `[tool.pytest.ini_options]` に書く） | anyio は starlette と一緒にもう入っていて、新しく入れるものがない。テストの大半が `async def` になるので、毎回 `@pytest.mark.anyio` を付ける手間を省く |
+| URL のテストは、ふつうの `def` で `TestClient` を使う | `TestClient` は中で自分のイベントループを回すので、テストの側は `async` にしなくてよい |
+
+| 選ばなかった案 | 選ばなかった理由 |
+|---|---|
+| pytest-asyncio | ライブラリが 1 つ増える。anyio と両方を auto にするとぶつかる（anyio が警告を出す） |
+| ふつうの `def` の中で `asyncio.run(...)` を書く | fixture を `async` にできず、テストごとに書く手間がある |
+
+#### 試した結果（Python 3.14.7・fastapi 0.165.2・starlette 1.10.0・pytest 9.2.0・anyio 4.16.0・httpx2 2.18.0、2026-12-07）
+
+| 試したこと | 結果 |
+|---|---|
+| プラグインなしで `async def test_...` を書く | 失敗になった（「async は対応していない、プラグインを入れて」）。黙って「通った」にはならない |
+| `@pytest.mark.anyio` を付ける | 動いた。わざと期待する値をまちがえると失敗した（中身を本当に動かしている） |
+| `anyio_mode = "auto"` にして、印なしの `async def` のテスト・fixture を書く | 動いた。わざとまちがえると失敗した。テストの名前に `[asyncio]` が付き、1 回だけ動く（trio を入れていないため） |
+| `httpx` 0.29.0 で `TestClient` を使う | 動くが、`StarletteDeprecationWarning`（`httpx` は非推奨、`httpx2` を入れて）が出た |
+| `httpx` を外し、`httpx2` で `TestClient` を使う | 動いた。警告は出なかった |
 
 ## 環境構成
 
