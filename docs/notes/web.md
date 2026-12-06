@@ -157,8 +157,8 @@ window.addEventListener("popstate", () => render(location.pathname));
 **例**
 
 ```python
-stored == computed                      # ちがう所で止まる → 時間がゆれる
-hmac.compare_digest(stored, computed)   # いつも最後まで比べる → 時間が同じ
+stored == computed  # ちがう所で止まる → 時間がゆれる
+hmac.compare_digest(stored, computed)  # いつも最後まで比べる → 時間が同じ
 ```
 
 ## Cookie
@@ -187,8 +187,14 @@ hmac.compare_digest(stored, computed)   # いつも最後まで比べる → 時
 **例**
 
 ```python
-response.set_cookie("session", "abc123", max_age=30 * 24 * 3600,
-                    httponly=True, secure=True, samesite="lax")
+response.set_cookie(
+    "session",
+    "abc123",
+    max_age=30 * 24 * 3600,
+    httponly=True,
+    secure=True,
+    samesite="lax",
+)
 ```
 
 ```text
