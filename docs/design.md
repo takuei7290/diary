@@ -1118,6 +1118,7 @@ diary/
 | `pyproject.toml` の pytest の設定に `pythonpath = ["src"]` を足す | テストから `diary` を import できるようにする（#3 と同じ） |
 | `.gitignore` に `.wrangler/`（手元の D1 の中身）・`node_modules/` を足す。ほかに出てきたものも見て足す | 手元で動かすとできるもので、コミットしない |
 | Dependabot に npm（`package.json` の wrangler）を足す | 今は Python と Actions だけを見ている |
+| `uv add --dev httpx2` で入れ、`pyproject.toml` の `[tool.pytest]` に `anyio_mode = "auto"` を足す | URL のテスト・非同期のテストに使う（[テストの道具](#テストの道具)） |
 | 手元の D1 と `sqlite3` の `PRAGMA` の初期値を見比べる | 外部キーのように、初期値がちがう設定がほかにないか確かめる（[テスト用のデータベース](#テスト用のデータベース)） |
 
 | 選ばなかった案 | 選ばなかった理由 |
@@ -1356,18 +1357,12 @@ Cookie を付けるのは、`app.py` に置く **ミドルウェア**（すべ�
 
 ## テスト方針
 
-（設計の後半で決める）
-
-決まっていること:
+基本の決まり:
 
 - 機能を作るときに、テストも同時に書く
 - 成功パターンと失敗パターンをペアで書く
 - テストは本番と同じ Python 3.14 で動かす。Workers だけでの動き（Pyodide のちがい）は `pywrangler dev` で確かめる（[言語のバージョン](#言語のバージョン)）
 - テスト用のデータベースは、`migrations/` のファイルを番号順に `sqlite3` に当てて作る（[マイグレーションの道具](#マイグレーションの道具)）。用意のしかたは [テスト用のデータベース](#テスト用のデータベース)
-
-決めること:
-
-- テストのファイルの分け方・名前
 
 ### テストの道具
 
@@ -1446,6 +1441,46 @@ Cookie を付けるのは、`app.py` に置く **ミドルウェア**（すべ�
 | 表 5 つの SQL を当ててデータベースを作り、捨てる、を 500 回 | 0.36 秒 |
 | 外部キーの初期値（`PRAGMA foreign_keys`） | D1 は 1（存在しない `user_id` を入れると `FOREIGN KEY constraint failed`）。`sqlite3` は 0（そのまま入った） |
 | `sqlite3` で、つないだ直後に `PRAGMA foreign_keys = ON` を打つ | D1 と同じく断った。`ON DELETE CASCADE` も動いた |
+
+### テストのファイルの分け方・名前
+
+本棚の仕切りと同じで、テストのファイルは `src/diary/` のファイルと 1 対 1 で並べる。
+
+```text
+tests/
+├── conftest.py          # 2 つ以上のファイルで使う fixture
+├── sqlite_db.py         # sqlite3 用の窓口（テストでしか使わない）
+├── test_sqlite_db.py    # 窓口そのものが D1 の代わりとして正しいか
+├── test_passwords.py    # ↓ src/diary/ のファイルと 1 対 1
+├── test_clock.py
+├── test_entries.py
+├── test_auth.py
+├── test_db.py           # SQL のくせがある所だけ
+├── test_pages.py        # ↓ URL のテスト（TestClient）
+├── test_api.py
+└── test_app.py          # エラーの出し分け・Cookie のミドルウェア・エラーの記録
+```
+
+| 決めたこと | 理由 |
+|---|---|
+| `src/diary/xxx.py` のテストは `tests/test_xxx.py`。サブフォルダは作らない | 探しやすい。[モジュール設計](#モジュール設計) と同じく、10 個くらいなら平らで足りる。サブフォルダがないので、`__init__.py` がなくてもファイル名はぶつからない |
+| 2 つ以上のファイルで使う fixture（`db`・決まった時刻 `now`・テスト用のペッパー・ユーザー 2 人とノート・`client`）は `conftest.py` に置く。1 つのファイルでしか使わないものは、そのファイルに置く | `conftest.py` は pytest が自動で読むので import がいらない。何でも入れると長くなるので、共通のものだけにする |
+| テストの関数の名前は `test_<何をすると>_<どうなる>` を英語で書き、成功と失敗が対になるようにする（例: `test_create_accepts_today` と `test_create_rejects_tomorrow`） | 名前を見れば、何が壊れたかがわかる。ペアがそろっているかも名前で見つけやすい |
+| `test_smoke.py` は、本物のテストができたら消す | 仮のテスト |
+
+| 選ばなかった案 | 選ばなかった理由 |
+|---|---|
+| `tests/unit/`・`tests/web/` のように、検査の種類でサブフォルダに分ける | ファイルが 10 個くらいでは、フォルダを行き来する手間が増えるだけ |
+| 関数の名前を日本語にする（`def test_未来の日付は断る()`） | Python では書けるが、Windows のターミナルで日本語が化けることがある（試したときも、`print` した日本語が化けた）。エラーの文字を検索するときにも打ちにくい |
+
+#### 試した結果（Python 3.14.7・pytest 9.2.0・anyio 4.16.0、2026-12-07）
+
+| 試したこと | 結果 |
+|---|---|
+| `tests/sqlite_db.py` を、`conftest.py` とテストから `from sqlite_db import ...` で読む（`__init__.py` なし） | 読めた。ruff も通った |
+| `[tool.pytest]`（pytest 9 の書き方）に `anyio_mode = "auto"` を書き、`conftest.py` に `async def` の fixture を置く | 効いた。わざとまちがえると失敗した |
+
+- `pywrangler dev` で手で確かめることの一覧（[何をテストするか](#何をテストするか)）は、テストのファイルではないので、置き場所は #4 で決める
 
 ## 環境構成
 
