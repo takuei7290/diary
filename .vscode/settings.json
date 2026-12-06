@@ -3,5 +3,20 @@
     "editor.defaultFormatter": "charliermarsh.ruff",
     "editor.formatOnSave": true
   },
-  "cSpell.words": ["Hyperdrive", "pyproject", "pytest", "testpaths"]
+  "cSpell.words": [
+    "Hyperdrive",
+    "pyproject",
+    "pytest",
+    "testpaths",
+    "hashlib",
+    "hmac",
+    "pywrangler",
+    "PBKDF",
+    "scrypt",
+    "bcrypt",
+    "Argon",
+    "timedelta",
+    "endfor",
+    "popstate"
+  ]
 }
