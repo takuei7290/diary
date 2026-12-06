@@ -3,6 +3,5 @@
     "editor.defaultFormatter": "charliermarsh.ruff",
     "editor.formatOnSave": true
   },
-  "python.analysis.extraPaths": ["try-deploy/src"],
   "cSpell.words": ["Hyperdrive", "pyproject", "pytest", "testpaths"]
 }
