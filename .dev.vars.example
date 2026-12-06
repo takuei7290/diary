@@ -1,0 +1,5 @@
+# 手元の秘密情報の見本。値はダミー
+# このファイルをコピーして .dev.vars という名前にし、値を入れて使う
+APP_ENV=development
+# 次のコマンドの結果を入れる: python -c "import secrets; print(secrets.token_hex(32))"
+PEPPER=
