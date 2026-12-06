@@ -1,5 +1,7 @@
 # diary
 
+[![CI](https://github.com/takuei7290/diary/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/takuei7290/diary/actions/workflows/ci.yml)
+
 2人で使う交換日記の Web アプリ（PWA）
 
 ## 目的
