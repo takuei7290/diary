@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from d1 import ROOT, WRANGLER, D1Error, run_sql, sql_text, wrangler_args
+from diary.errors import DuplicateError
 
 # sql_text が返してよい形。X'…' の中は 0-9a-f だけ
 SAFE_SQL_TEXT = re.compile(r"CAST\(X'[0-9a-f]*' AS TEXT\)")
@@ -147,3 +148,25 @@ def test_run_sql_raises_d1_error_with_stderr_when_wrangler_fails(fake_run):
 
     with pytest.raises(D1Error, match="CHECK constraint failed"):
         run_sql("INSERT INTO notebooks (name) VALUES ('')", remote=False)
+
+
+def test_run_sql_raises_duplicate_error_when_unique_fails(fake_run):
+    fake_run.result = {
+        "returncode": 1,
+        "stdout": "",
+        "stderr": "UNIQUE constraint failed: users.login_name: SQLITE_CONSTRAINT",
+    }
+
+    with pytest.raises(DuplicateError, match="users.login_name"):
+        run_sql("INSERT INTO users ...", remote=False)
+
+
+def test_run_sql_does_not_treat_success_output_as_duplicate(fake_run):
+    # 成功したときは、出力にたまたま同じ文があっても止めない
+    fake_run.result = {
+        "returncode": 0,
+        "stdout": "UNIQUE constraint failed",
+        "stderr": "UNIQUE constraint failed",
+    }
+
+    assert run_sql("SELECT 1", remote=False) is None

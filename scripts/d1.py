@@ -3,6 +3,8 @@
 import subprocess
 from pathlib import Path
 
+from diary.errors import DuplicateError
+
 ROOT = Path(__file__).resolve().parent.parent
 WRANGLER = ROOT / "node_modules" / "wrangler" / "bin" / "wrangler.js"
 DATABASE = "diary"
@@ -45,4 +47,6 @@ def run_sql(sql, remote):
         check=False,
     )
     if result.returncode != 0:
+        if "UNIQUE constraint failed" in result.stderr:
+            raise DuplicateError(result.stderr)
         raise D1Error(result.stderr)
