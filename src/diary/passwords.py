@@ -1,11 +1,13 @@
 import hashlib
 import hmac
 import secrets
+import string
 
 ALGORITHM = "pbkdf2_sha256"
 ITERATIONS = 100_000
 SALT_BYTES = 16
 DIGEST_BYTES = 32
+MIN_PASSWORD_LENGTH = 8
 
 
 async def pbkdf2(password, salt, iterations):
@@ -47,3 +49,21 @@ async def verify_password(password, stored, pepper, pbkdf2_func):
     iterations, salt, expected = parse_hash(stored)
     digest = await pbkdf2_func(password.encode(), salt, iterations)
     return hmac.compare_digest(apply_pepper(digest, pepper), expected)
+
+
+def password_problems(password, login_name):
+    """パスワードのルールに合わない所を、メッセージのリストで返す。合っていれば空のリスト"""
+    problems = []
+    if len(password) < MIN_PASSWORD_LENGTH:
+        problems.append(f"{MIN_PASSWORD_LENGTH}文字以上にしてください")
+    if not any(c in string.ascii_uppercase for c in password):
+        problems.append("大文字（A〜Z）を 1 つ以上入れてください")
+    if not any(c in string.ascii_lowercase for c in password):
+        problems.append("小文字（a〜z）を 1 つ以上入れてください")
+    if not any(c in string.digits for c in password):
+        problems.append("数字（0〜9）を 1 つ以上入れてください")
+    if password.lower() == login_name.lower():
+        problems.append(
+            "ログイン名と同じにしないでください（大文字・小文字のちがいだけでもだめです）"
+        )
+    return problems

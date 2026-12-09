@@ -1,4 +1,4 @@
-"""passwords.py: ハッシュの計算・保存する形・作る・比べる。"""
+"""passwords.py: ハッシュの計算・保存する形・作る・比べる・パスワードのルール。"""
 
 import pytest
 
@@ -8,12 +8,14 @@ from diary.passwords import (
     format_hash,
     hash_password,
     parse_hash,
+    password_problems,
     pbkdf2,
     verify_password,
 )
 
 PEPPER = "test-pepper"
 PASSWORD = "はなこ😊2026"
+LOGIN_NAME = "hanako2026"
 SALT = bytes(range(16))
 DIGEST = bytes(range(32))
 
@@ -159,3 +161,54 @@ async def test_hash_and_verify_use_given_pbkdf2_func():
     await verify_password(PASSWORD, stored, PEPPER, fake_pbkdf2)
 
     assert calls == [(PASSWORD.encode(), ITERATIONS)] * 2
+
+
+# --- password_problems: パスワードのルール ---
+
+
+@pytest.mark.parametrize(
+    "password",
+    [
+        pytest.param("Abcdef12", id="exactly-8"),
+        pytest.param("はなこ😊Ab12", id="japanese-and-emoji"),
+        pytest.param("Hanako2026x", id="contains-login-name"),
+    ],
+)
+def test_password_problems_accepts_good_password(password):
+    assert password_problems(password, LOGIN_NAME) == []
+
+
+@pytest.mark.parametrize(
+    ("password", "word"),
+    [
+        pytest.param("Abcde12", "8文字以上", id="7-chars"),
+        pytest.param("abcdef12", "大文字", id="no-upper"),
+        pytest.param("ABCDEF12", "小文字", id="no-lower"),
+        pytest.param("Abcdefgh", "数字", id="no-digit"),
+        pytest.param("Hanako2026", "ログイン名", id="same-as-login-name-but-case"),
+    ],
+)
+def test_password_problems_reports_one_broken_rule(password, word):
+    problems = password_problems(password, LOGIN_NAME)
+
+    assert len(problems) == 1
+    assert word in problems[0]
+
+
+def test_password_problems_reports_all_broken_rules_at_once():
+    problems = password_problems("ab", LOGIN_NAME)
+
+    assert len(problems) == 3
+    assert "8文字以上" in problems[0]
+    assert "大文字" in problems[1]
+    assert "数字" in problems[2]
+
+
+def test_password_problems_counts_only_ascii_letters_and_digits():
+    # 全角の Ａ・ｂ・１ は、大文字・小文字・数字と数えない
+    problems = password_problems("Ａｂｃｄｅｆ１２", LOGIN_NAME)
+
+    assert len(problems) == 3
+    assert "大文字" in problems[0]
+    assert "小文字" in problems[1]
+    assert "数字" in problems[2]
