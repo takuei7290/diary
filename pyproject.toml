@@ -16,6 +16,10 @@ dev = [
     "workers-py>=1.17.9",
 ]
 
+[tool.ruff]
+# import の並べ方で「自分のプロジェクトのもの」として扱う場所（初期値は . と src）
+src = [".", "src", "scripts"]
+
 [tool.ruff.lint]
 extend-select = ["DTZ", "TID251"]
 
@@ -31,5 +35,5 @@ extend-select = ["DTZ", "TID251"]
 
 [tool.pytest]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "scripts"]
 anyio_mode = "auto"
