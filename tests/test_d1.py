@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from d1 import sql_text
+from d1 import ROOT, WRANGLER, sql_text, wrangler_args
 
 # sql_text が返してよい形。X'…' の中は 0-9a-f だけ
 SAFE_SQL_TEXT = re.compile(r"CAST\(X'[0-9a-f]*' AS TEXT\)")
@@ -45,3 +45,42 @@ async def test_sql_text_can_be_stored_in_strict_text_column(db):
 
     # 表は消えず、値はただの文字として入っている
     assert await db.all("SELECT name FROM notebooks") == [{"name": name}]
+
+
+# --- wrangler_args: wrangler d1 execute に渡す引数 ---
+
+
+def test_wrangler_args_for_local():
+    assert wrangler_args("SELECT 1", remote=False) == [
+        "node",
+        str(WRANGLER),
+        "d1",
+        "execute",
+        "diary",
+        "--local",
+        "--command",
+        "SELECT 1",
+    ]
+
+
+def test_wrangler_args_uses_remote_only_when_asked():
+    args = wrangler_args("SELECT 1", remote=True)
+
+    assert "--remote" in args
+    assert "--local" not in args
+
+
+def test_wrangler_args_passes_sql_as_one_item_without_changes():
+    # 空白・引用符・% が入っていても、切れたり書きかえられたりせず 1 マスに入る
+    sql = "SELECT '100%PATH%' AS x; SELECT \"a b\""
+
+    assert wrangler_args(sql, remote=False)[-1] == sql
+
+
+def test_wrangler_points_to_wrangler_in_node_modules():
+    # ルートの node_modules の wrangler（package-lock.json で固定した版）を指している。
+    # CI は npm ci をしないので、ファイルがあるかは確かめない
+    assert WRANGLER.relative_to(ROOT).as_posix() == (
+        "node_modules/wrangler/bin/wrangler.js"
+    )
+    assert (ROOT / "wrangler.jsonc").is_file()

@@ -149,7 +149,8 @@ migrations/
 def sql_text(value):
     return f"CAST(X'{value.encode().hex()}' AS TEXT)"
 
-sql_text("花子")   # → "CAST(X'e88ab1e5ad90' AS TEXT)"
+
+sql_text("花子")  # → "CAST(X'e88ab1e5ad90' AS TEXT)"
 sql_text("x'); DROP TABLE users; --")
 # → "CAST(X'7827293b…2d2d' AS TEXT)"  SQLite で戻すと、ただの文字 "x'); DROP TABLE users; --"
 ```
