@@ -1,10 +1,15 @@
 """運用のコマンド（scripts/）が D1 を使うための共通部品。wrangler d1 execute を呼ぶ"""
 
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 WRANGLER = ROOT / "node_modules" / "wrangler" / "bin" / "wrangler.js"
 DATABASE = "diary"
+
+
+class D1Error(Exception):
+    """wrangler d1 execute が失敗した（SQL のエラー・つながらない など）"""
 
 
 def sql_text(value):
@@ -28,3 +33,16 @@ def wrangler_args(sql, remote):
         "--command",
         sql,
     ]
+
+
+def run_sql(sql, remote):
+    """wrangler d1 execute で SQL を実行する。失敗したら D1Error を投げる"""
+    result = subprocess.run(
+        wrangler_args(sql, remote),
+        cwd=ROOT,
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+    )
+    if result.returncode != 0:
+        raise D1Error(result.stderr)

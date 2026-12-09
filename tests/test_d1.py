@@ -1,10 +1,11 @@
 """scripts/d1.py: 運用のコマンドが D1 を使うための共通部品。"""
 
 import re
+import subprocess
 
 import pytest
 
-from d1 import ROOT, WRANGLER, sql_text, wrangler_args
+from d1 import ROOT, WRANGLER, D1Error, run_sql, sql_text, wrangler_args
 
 # sql_text が返してよい形。X'…' の中は 0-9a-f だけ
 SAFE_SQL_TEXT = re.compile(r"CAST\(X'[0-9a-f]*' AS TEXT\)")
@@ -84,3 +85,65 @@ def test_wrangler_points_to_wrangler_in_node_modules():
         "node_modules/wrangler/bin/wrangler.js"
     )
     assert (ROOT / "wrangler.jsonc").is_file()
+
+
+# --- run_sql: wrangler を動かす。本物の wrangler は CI にないので、subprocess.run を差しかえる ---
+
+
+@pytest.fixture
+def fake_run(monkeypatch):
+    """subprocess.run の偽物。呼ばれ方を calls に残し、result の値を返す。"""
+
+    class FakeRun:
+        def __init__(self):
+            self.calls = []
+            self.result = {"returncode": 0, "stdout": "", "stderr": ""}
+
+        def __call__(self, args, **kwargs):
+            self.calls.append((args, kwargs))
+            return subprocess.CompletedProcess(args, **self.result)
+
+    fake = FakeRun()
+    monkeypatch.setattr(subprocess, "run", fake)
+    return fake
+
+
+def test_run_sql_runs_wrangler_at_root_without_shell(fake_run):
+    run_sql("SELECT 1", remote=False)
+
+    assert fake_run.calls == [
+        (
+            wrangler_args("SELECT 1", remote=False),
+            {
+                "cwd": ROOT,
+                "capture_output": True,
+                "encoding": "utf-8",
+                "check": False,
+            },
+        )
+    ]
+
+
+def test_run_sql_passes_remote_to_wrangler_args(fake_run):
+    run_sql("SELECT 1", remote=True)
+
+    args, _ = fake_run.calls[0]
+    assert "--remote" in args
+
+
+def test_run_sql_returns_quietly_when_wrangler_succeeds(fake_run):
+    # 成功でも stderr に注意書きが出ることがある。終了コードが 0 なら止めない
+    fake_run.result = {"returncode": 0, "stdout": "ok", "stderr": "warning"}
+
+    assert run_sql("SELECT 1", remote=False) is None
+
+
+def test_run_sql_raises_d1_error_with_stderr_when_wrangler_fails(fake_run):
+    fake_run.result = {
+        "returncode": 1,
+        "stdout": "Executing on local database diary",
+        "stderr": "CHECK constraint failed: name <> ''",
+    }
+
+    with pytest.raises(D1Error, match="CHECK constraint failed"):
+        run_sql("INSERT INTO notebooks (name) VALUES ('')", remote=False)
