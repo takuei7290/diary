@@ -1,7 +1,12 @@
 """scripts/create_account.py: アカウントを作るコマンド。"""
 
+import asyncio
+import getpass
+from datetime import datetime
+
 import pytest
 
+import create_account
 from create_account import (
     DEV_VARS,
     NOTEBOOK_NAME,
@@ -10,8 +15,10 @@ from create_account import (
     name_problems,
     parse_args,
 )
-from d1 import ROOT
+from d1 import ROOT, D1Error
+from diary import clock
 from diary.errors import DuplicateError
+from diary.passwords import pbkdf2, verify_password
 
 # --- name_problems: ログイン名・表示名のルール ---
 
@@ -228,3 +235,179 @@ def test_local_pepper_returns_empty_without_pepper(tmp_path, text):
 
 def test_local_pepper_returns_empty_without_file(tmp_path):
     assert local_pepper(tmp_path / ".dev.vars") == ""
+
+
+# --- main: コマンドの本体。キーボード・.dev.vars・wrangler・時計は差しかえる ---
+# main は中で asyncio.run を使うので、main を呼ぶテストは async にしない
+
+LOCAL_PEPPER = "local-pepper"
+REMOTE_PEPPER = "remote-pepper"
+PASSWORD = "Abcdef12"
+FIXED_NOW = datetime(2026, 12, 11, 8, 0, 5, 123456, tzinfo=clock.JST)
+
+
+@pytest.fixture
+def command(monkeypatch, tmp_path):
+    """main を動かすための差しかえ一式。answers に getpass の答えを順に入れる。"""
+
+    class Command:
+        def __init__(self):
+            self.answers = []
+            self.prompts = []
+            self.sql_runs = []
+            self.statement_args = []
+            self.run_error = None
+
+        def getpass(self, prompt=""):
+            self.prompts.append(prompt)
+            return self.answers.pop(0)
+
+        def run_sql(self, sql, remote):
+            self.sql_runs.append((sql, remote))
+            if self.run_error:
+                raise self.run_error
+
+        def account_statements(self, *args):
+            self.statement_args.append(args)
+            # 差しかえる前の本物（import した名前）を呼ぶ
+            return account_statements(*args)
+
+    fake = Command()
+    dev_vars = tmp_path / ".dev.vars"
+    dev_vars.write_text(
+        f"APP_ENV=development\nPEPPER={LOCAL_PEPPER}\n", encoding="utf-8"
+    )
+
+    monkeypatch.setattr(getpass, "getpass", fake.getpass)
+    monkeypatch.setattr(create_account, "DEV_VARS", dev_vars)
+    monkeypatch.setattr(create_account, "run_sql", fake.run_sql)
+    monkeypatch.setattr(create_account, "account_statements", fake.account_statements)
+    monkeypatch.setattr(clock, "now", lambda: FIXED_NOW)
+    return fake
+
+
+def test_main_creates_account_in_local_d1(command, capsys):
+    command.answers = [PASSWORD, PASSWORD]
+
+    assert create_account.main(["hanako", "花子"]) == 0
+
+    # パスワードだけを 2 回聞く（手元のペッパーは .dev.vars から）
+    assert len(command.prompts) == 2
+    # 3 文をつないで、手元に 1 回だけ流す
+    login_name, display_name, password_hash, now = command.statement_args[0]
+    assert command.sql_runs == [
+        (
+            "\n".join(account_statements(*command.statement_args[0])),
+            False,
+        )
+    ]
+    assert (login_name, display_name, now) == (
+        "hanako",
+        "花子",
+        "2026-12-11T08:00:05+09:00",
+    )
+    # .dev.vars のペッパーで作ったハッシュなので、手元のアプリでログインできる
+    assert asyncio.run(verify_password(PASSWORD, password_hash, LOCAL_PEPPER, pbkdf2))
+    assert "手元" in capsys.readouterr().out
+
+
+def test_main_asks_remote_pepper_first_and_writes_to_remote(command):
+    command.answers = [REMOTE_PEPPER, PASSWORD, PASSWORD]
+
+    assert create_account.main(["--remote", "hanako", "花子"]) == 0
+
+    assert len(command.prompts) == 3
+    assert "ペッパー" in command.prompts[0]
+    _, remote = command.sql_runs[0]
+    assert remote is True
+    # .dev.vars ではなく、聞いたペッパーで作っている
+    password_hash = command.statement_args[0][2]
+    assert asyncio.run(verify_password(PASSWORD, password_hash, REMOTE_PEPPER, pbkdf2))
+
+
+def test_main_never_shows_password_or_pepper(command, capsys):
+    command.answers = [REMOTE_PEPPER, PASSWORD, PASSWORD]
+
+    create_account.main(["--remote", "hanako", "花子"])
+
+    shown = capsys.readouterr()
+    for secret in [PASSWORD, REMOTE_PEPPER, command.statement_args[0][2]]:
+        assert secret not in shown.out + shown.err
+
+
+def test_main_stops_before_asking_when_names_are_bad(command, capsys):
+    assert create_account.main(["Hanako", "花子"]) == 1
+
+    assert command.prompts == []
+    assert command.sql_runs == []
+    assert "小文字の英数字" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "dev_vars_text",
+    [
+        pytest.param(None, id="no-file"),
+        pytest.param("PEPPER=\n", id="empty-pepper"),
+    ],
+)
+def test_main_stops_before_asking_password_without_local_pepper(
+    command, capsys, dev_vars_text
+):
+    if dev_vars_text is None:
+        create_account.DEV_VARS.unlink()
+    else:
+        create_account.DEV_VARS.write_text(dev_vars_text, encoding="utf-8")
+
+    assert create_account.main(["hanako", "花子"]) == 1
+
+    assert command.prompts == []
+    assert command.sql_runs == []
+    assert "ペッパーがありません" in capsys.readouterr().err
+
+
+def test_main_stops_when_remote_pepper_is_empty(command, capsys):
+    command.answers = [""]
+
+    assert create_account.main(["--remote", "hanako", "花子"]) == 1
+
+    assert len(command.prompts) == 1
+    assert command.sql_runs == []
+    assert "ペッパーがありません" in capsys.readouterr().err
+
+
+def test_main_stops_when_two_passwords_differ(command, capsys):
+    command.answers = [PASSWORD, PASSWORD + "3"]
+
+    assert create_account.main(["hanako", "花子"]) == 1
+
+    assert command.sql_runs == []
+    assert "ちがいます" in capsys.readouterr().err
+
+
+def test_main_stops_when_password_breaks_rules(command, capsys):
+    command.answers = ["abc", "abc"]
+
+    assert create_account.main(["hanako", "花子"]) == 1
+
+    assert command.sql_runs == []
+    assert "8文字以上" in capsys.readouterr().err
+
+
+def test_main_tells_when_login_name_is_taken(command, capsys):
+    command.answers = [PASSWORD, PASSWORD]
+    command.run_error = DuplicateError("UNIQUE constraint failed: users.login_name")
+
+    assert create_account.main(["hanako", "花子"]) == 1
+
+    assert "hanako はもう使われています" in capsys.readouterr().err
+
+
+def test_main_shows_wrangler_error_when_d1_fails(command, capsys):
+    command.answers = [PASSWORD, PASSWORD]
+    command.run_error = D1Error("Couldn't find a D1 DB")
+
+    assert create_account.main(["hanako", "花子"]) == 1
+
+    err = capsys.readouterr().err
+    assert "D1 に書けませんでした" in err
+    assert "Couldn't find a D1 DB" in err

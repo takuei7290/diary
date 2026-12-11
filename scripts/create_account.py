@@ -6,6 +6,8 @@
 """
 
 import argparse
+import asyncio
+import getpass
 import string
 import sys
 from pathlib import Path
@@ -13,7 +15,10 @@ from pathlib import Path
 # scripts/ から src/diary を import できるように、src/ を探す場所に足す
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from d1 import ROOT, sql_text
+from d1 import ROOT, D1Error, run_sql, sql_text
+from diary import clock
+from diary.errors import DuplicateError
+from diary.passwords import hash_password, password_problems, pbkdf2
 
 LOGIN_NAME_CHARS = string.ascii_lowercase + string.digits
 NOTEBOOK_NAME = "ふたりの日記"
@@ -76,3 +81,59 @@ def local_pepper(path):
         if name.strip() == "PEPPER":
             return value.strip()
     return ""
+
+
+def main(argv):
+    """コマンドの本体。成功したら 0、止めたら 1 を返す"""
+    args = parse_args(argv)
+
+    problems = name_problems(args.login_name, args.display_name)
+    if problems:
+        for problem in problems:
+            print(problem, file=sys.stderr)
+        return 1
+
+    if args.remote:
+        pepper = getpass.getpass("本番のペッパー（パスワード管理アプリから貼る）: ")
+    else:
+        pepper = local_pepper(DEV_VARS)
+    if not pepper:
+        print(
+            "ペッパーがありません（手元は .dev.vars の PEPPER を確かめる）",
+            file=sys.stderr,
+        )
+        return 1
+
+    password = getpass.getpass("パスワード: ")
+    if password != getpass.getpass("もう一度パスワード: "):
+        print("2 回のパスワードがちがいます", file=sys.stderr)
+        return 1
+
+    problems = password_problems(password, args.login_name)
+    if problems:
+        for problem in problems:
+            print(problem, file=sys.stderr)
+        return 1
+
+    password_hash = asyncio.run(hash_password(password, pepper, pbkdf2))
+    now = clock.to_text(clock.now())
+    statements = account_statements(
+        args.login_name, args.display_name, password_hash, now
+    )
+    try:
+        run_sql("\n".join(statements), args.remote)
+    except DuplicateError:
+        print(f"ログイン名 {args.login_name} はもう使われています", file=sys.stderr)
+        return 1
+    except D1Error as error:
+        print("D1 に書けませんでした:", file=sys.stderr)
+        print(error, file=sys.stderr)
+        return 1
+
+    where = "本番" if args.remote else "手元"
+    print(f"{where}の D1 に {args.login_name}（{args.display_name}）を作りました")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
