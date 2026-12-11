@@ -2,7 +2,7 @@
 
 2 人で使う交換日記の Web アプリ（PWA）を作りながら、Web 開発・設計・実務の進め方（Issue → PR → CI）を学ぶプロジェクト。
 
-- 環境: uv、Python 3.12、pytest、ruff
+- 環境: uv、Python 3.14、pytest、ruff
 - チェック（CI と同じ）: `uv run pytest` / `uv run ruff check .` / `uv run ruff format --check .`
 - 要件: [README.md](README.md) を参照
 - 設計: [docs/design.md](docs/design.md) を参照。今どの Step かは「実装計画」の表で確かめる
