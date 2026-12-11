@@ -6,12 +6,13 @@
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["python_workers"],
   "vars": {
-    "APP_ENV": "production"
+    "APP_ENV": "production",
   },
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "diary"
-    }
-  ]
+      "database_name": "diary",
+      "database_id": "117c63b4-e90c-4ea4-86b6-6861a31791b0",
+    },
+  ],
 }
