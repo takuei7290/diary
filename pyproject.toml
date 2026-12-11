@@ -1,17 +1,39 @@
 [project]
 name = "diary"
 version = "0.1.0"
-requires-python = ">=3.12"
-dependencies = []
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi>=0.165.2",
+    "jinja2>=3.1.6",
+    "python-multipart>=0.0.34",
+]
 
 [dependency-groups]
 dev = [
+    "httpx2>=2.18.0",
     "pytest>=9.2.0",
     "ruff>=0.17.6",
+    "workers-py>=1.17.9",
 ]
 
+[tool.ruff]
+# import の並べ方で「自分のプロジェクトのもの」として扱う場所（初期値は . と src）
+src = [".", "src", "scripts"]
+
 [tool.ruff.lint]
-extend-select = ["DTZ"]
+extend-select = ["DTZ", "TID251"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"js".msg = "Workers 専用。src/entry.py か src/workers_parts.py で使う"
+"pyodide".msg = "Workers 専用。src/entry.py か src/workers_parts.py で使う"
+"workers".msg = "Workers 専用。src/entry.py か src/workers_parts.py で使う"
+"asgi".msg = "Workers 専用。src/entry.py か src/workers_parts.py で使う"
+
+[tool.ruff.lint.per-file-ignores]
+"src/entry.py" = ["TID251"]
+"src/workers_parts.py" = ["TID251"]
 
 [tool.pytest]
 testpaths = ["tests"]
+pythonpath = ["src", "scripts"]
+anyio_mode = "auto"

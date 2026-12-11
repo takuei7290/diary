@@ -224,3 +224,9 @@ __marimo__/
 
 # Claude Code の個人設定
 .claude/settings.local.json
+
+# Cloudflare Workers（wrangler）の手元のファイル
+.wrangler/
+node_modules/
+.dev.vars
+python_modules/
