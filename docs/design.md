@@ -282,11 +282,19 @@ D1 と `sqlite3` で、下の結果はすべて同じだった。
 - D1 では `sqlite_version()` が使えない（`not authorized`）。D1 の SQLite のバージョンは SQL では見られない
 - `sqlite3` は型のエラーも UNIQUE のエラーも `IntegrityError` なので、`sqlite3` 用の窓口は「`IntegrityError` なら UNIQUE」と決めつけず、メッセージが `UNIQUE constraint failed` を含むかを見る（[データベースの差しかえ方](#データベースの差しかえ方)）
 
-まだ確かめていないこと:
+#### 本番の D1 で試した結果（wrangler 4.171.0、2026-12-11、本番が空のうち）
 
-| # | 確かめること | いつ | だめだったら |
-|---|---|---|---|
-| 1 | 本番の D1（`--remote`）でも、`STRICT` の表を作れて、型のちがう値・形のちがう日付や日時を断るか | Step 4 で本番の D1 に最初の表を作るとき | 本番はまだ空なので、断らなかった方の書き方を見直して作り直す |
+`migrations/0001_create_tables.sql` を当てた本番の D1 に、1 文ずつ `INSERT` した。試した行は、あとで Time Travel で消した（[マイグレーションの前の扱い](#マイグレーションの前の扱い)）。
+
+| 入れた値 | 結果 |
+|---|---|
+| `failed_login_count` に `'abc'` | 断った（`datatype`） |
+| ログイン名に `Taro`・`たろう`、空の表示名、失敗回数 `-1` | 断った（`CHECK constraint failed`） |
+| `locked_until` に、空白区切り・`+00:00`・ない日付 `2026-02-30`・マイクロ秒つき | 断った（`CHECK constraint failed`） |
+| いないユーザー・ノートのメンバー | 断った（`FOREIGN KEY`） |
+| ログイン名に数の `123`（`'` で囲まない） | 文字 `'123'`（`text`）に直して入った。手元の `sqlite3` も同じ（上の表の「`TEXT` の欄に `456`」と同じ動き）。小文字の英数字だけなので `CHECK` にも通る |
+
+手元の D1・`sqlite3` と同じ動きだった。
 
 #### 文字数の数え方
 
@@ -753,7 +761,8 @@ sequenceDiagram
 
 ### アカウント
 
-- 開発者がコマンドで作る。登録画面は作らない
+- 開発者がコマンドで作る。登録画面は作らない（[運用のコマンド](#運用のコマンドscripts)）
+- ノートとメンバーも、アカウントを作るコマンドが作る。ノートがまだなければ「ふたりの日記」という名前で作り、作った人をそのノートのメンバーにする
 - パスワードの変更もコマンドで行う
 
 ### パスワード
@@ -761,8 +770,8 @@ sequenceDiagram
 | ルール | 内容 |
 |---|---|
 | 長さ | 8 文字以上 |
-| 文字 | 大文字・小文字・数字をそれぞれ 1 つ以上（記号はなくてよい） |
-| ログイン名 | ログイン名と同じはだめ（含むのはよい） |
+| 文字 | 大文字・小文字・数字をそれぞれ 1 つ以上（記号はなくてよい）。数えるのは半角の英数字だけ（Python の `string.ascii_uppercase`・`ascii_lowercase`・`digits`）。全角の「Ａ」や「１」は数えない |
+| ログイン名 | ログイン名と同じはだめ（含むのはよい）。大文字・小文字をそろえて（`.lower()`）比べるので、`Hanako2026` もだめ |
 | 確かめる場所 | アカウントを作るコマンド・パスワードを変えるコマンド |
 | 保存 | そのままは保存しない。わざと計算が遅いハッシュにして保存する（PBKDF2 ＋ ペッパー。[パスワードの保存のしかた](#パスワードの保存のしかた)） |
 
@@ -896,6 +905,14 @@ Web アプリでほぼ必ず対策する攻撃。具体的なやり方は、表�
 | CSP の細かい調整（画像の `data:`、PWA の部品など）は画面を作ってから | 今は使うものが決まっていない。止められたら、ブラウザの開発者ツールに理由が出る |
 | テストは「4 つのヘッダーが付いている」「開発用では HSTS が付かない」の 2 つだけ | 値はミドルウェアに書いた文字のままなので、付いていることを見れば足りる |
 
+作ってわかったこと（Step 4、2026-12-07）:
+
+| わかったこと | どうするか |
+|---|---|
+| 予想外のエラー（500）の返事は、ミドルウェアを通らないので、ヘッダーが付かない | 500 の画面には日記の中身を出さないので、今はこのままにする |
+| `curl -I`（HEAD で聞く）は、GET だけの URL だと 405 が返り、ふだんの返事のヘッダーを見られない | ヘッダーを確かめるときは `curl -s -D - -o /dev/null <URL>`（GET で聞き、ヘッダーだけを出す）を使う |
+| 開発用で HSTS を外す理由は、`http://localhost` ではない。ブラウザは `http://` で届いた HSTS を無視する | 困るのは `pywrangler dev --local-protocol https` で開いたとき。HSTS はポートを区別せず `localhost` ごと覚えるので、ほかの開発のページまで `https://` に移されてしまう |
+
 まだ確かめていないこと:
 
 | # | 確かめること | いつ | だめだったら |
@@ -926,7 +943,7 @@ main は保護しているので（[CI / CD](#ci--cd)）、ドキュメントだ
 | | 2 | PR #2・#3 | CI：GitHub Actions（pytest・ruff）・依存ライブラリの更新・README のバッジ → CI が緑になったら main を保護 | `ci/github-actions` | |
 | | 3 | PR #4 | 公開先を試す：最小のアプリと表 1 つを公開先に置き、無料で動くか確かめる | `chore/try-deploy`（試したら捨ててもよい） | |
 | | ― | PR #5 | 設計（後半）：技術選定・ディレクトリ構成・モジュール設計・テスト方針・環境構成・CD・未決事項 | `docs/design-phase2` | |
-| | ― | Issue #7〜#17 | 機能を Issue に分ける（Step 4 以降） | ― | |
+| | ― | Issue #7〜#17・PR #18 | 機能を Issue に分ける（Step 4 以降） | ― | |
 | 2 週目（12/12〜12/18） | 4 | Issue #7 | アプリの骨組み・Python を 3.14 にそろえる・表を作る（マイグレーション）・アカウントを作るコマンド・セキュリティヘッダー・本番の D1 を作り、ペッパーを置く（本番が空のうちに `--remote` を試す） | `feature/skeleton` | |
 | | 5 | Issue #8 | CD（main にマージしたら自動で公開する） | `ci/deploy` | 9 |
 | | 6 | Issue #9 | ログイン・ログアウト（期限 30 日・総当たり対策・ログインしていないときの動き）・CSRF の確かめ | `feature/login` | 2・7 |
@@ -965,7 +982,7 @@ main は保護しているので（[CI / CD](#ci--cd)）、ドキュメントだ
 
 | 項目 | 決めたこと | メモ |
 |---|---|---|
-| 言語 | Python 3.14（手元・CI・Workers でそろえる） | 今の手元・CI は 3.12。Step 4 で 3.14 に変える。中身は [言語のバージョン](#言語のバージョン) |
+| 言語 | Python 3.14（手元・CI・Workers でそろえる） | Step 4 で手元・CI も 3.12 から 3.14 に変えた。中身は [言語のバージョン](#言語のバージョン) |
 | パッケージ管理 | uv | `uv.lock` もコミットし、手元と CI で同じバージョンを使う |
 | テスト | pytest ＋ anyio のプラグイン（`anyio_mode = "auto"`）＋ `httpx2` | テストは `tests/` に置く（`testpaths`）。中身は [テスト方針](#テスト方針) |
 | チェック・整形 | ruff | 初期設定に `DTZ` を足す。タイムゾーンなしの日時（`datetime.now()` など）を書くと止まる。「今日」を日本時間で判断する必要があるため |
@@ -1035,7 +1052,7 @@ main は保護しているので（[CI / CD](#ci--cd)）、ドキュメントだ
 | テンプレートのエスケープ | FastAPI の `Jinja2Templates` を使う | `.html` のテンプレートは自動でエスケープされる（`<script>` が `&lt;script&gt;` になる）ことを確かめた（fastapi 0.165.2・jinja2 3.1.6、2026-12-06） |
 | 説明ページ | 作らない（`FastAPI(docs_url=None, redoc_url=None, openapi_url=None)`） | 何も設定しないと、`/docs`・`/redoc`・`/openapi.json` で URL の一覧と使い方が誰でも見られる（試して確かめた）。API を使うのは自分の JavaScript だけなので、外に見せる必要がない |
 | エラーの返し方 | 自分で決める（下の表）。入力チェックは FastAPI の自動チェックに任せず、自分の関数で確かめる。それ以外のエラーは受け止め係（`exception_handler`）で、URL が `/api/` で始まるかを見て HTML か JSON かを決める | 何も設定しないと、エラーは英語の JSON や `Internal Server Error` の文字だけで返る（試して確かめた）。[エラー処理](#エラー処理) の「やさしい日本語」「書いた本文は消さない」「くわしい中身は出さない」に合わせるため |
-| 必要なライブラリ | `fastapi`・`jinja2`・`python-multipart` | `python-multipart` はフォームの中身を読む部品。ないと、フォームを受け取る関数を書いた時点でアプリが起動しない（試して確かめた）。Python だけで書かれている（0.0.34、`py3-none-any`）ので Workers でも動くはず。Step 4 で確かめる |
+| 必要なライブラリ | `fastapi`・`jinja2`・`python-multipart` | `python-multipart` はフォームの中身を読む部品。ないと、フォームを受け取る関数を書いた時点でアプリが起動しない（試して確かめた）。Python だけで書かれている（0.0.34、`py3-none-any`）。手元の Workers（`pywrangler dev`）で読みこめた（Step 4、2026-12-07） |
 
 エラーの返し方:
 
@@ -1090,7 +1107,7 @@ Cookie には長いランダムな文字列（印）だけを入れ、「誰の�
 |---|---|---|
 | バージョン | 3.14 | Workers の中が 3.14 だから（Step 3 で 3.14.2 を確かめた）。本番と同じバージョンでテストして、「テストで通ったのに本番で動かない」を減らす |
 | 本番のバージョンの決まり方 | Workers の設定ファイルの `compatibility_date`（互換性の日付）で決まる。2026-09-08 以降の日付なら 3.14 | 公式の更新履歴（[Python 3.14 for Python Workers](https://developers.cloudflare.com/changelog/post/2026-09-08-python-workers-314/)）。日付を変えないかぎり、勝手には上がらない |
-| 変える時期 | Step 4（アプリの骨組み）の PR で、`.python-version` を `3.14`、`requires-python` を `">=3.14"` にする（`uv.lock` も書きかわる） | 設計のブランチには、決めたことだけ書く。アプリのコードがまだ少ない今が、いちばん手間が少ない |
+| 変える時期 | Step 4（アプリの骨組み）の PR で変えた。`.python-version` を `3.14`、`requires-python` を `">=3.14"` にする（`uv.lock` も書きかわる） | 設計のブランチには、決めたことだけ書く。アプリのコードがまだ少ない今が、いちばん手間が少ない |
 | バージョンを上げるとき | `compatibility_date`・`.python-version`・`requires-python` の 3 か所を一緒に直す | どれか 1 つだけ変えると、手元・CI・本番のバージョンがずれる |
 
 - 手元の 3.14.7 で、今のテストと `ruff check` が通ることを確かめた（`uv run --isolated --python 3.14`、2026-12-06）
@@ -1108,7 +1125,7 @@ Cookie には長いランダムな文字列（印）だけを入れ、「誰の�
 
 | 項目 | 決めたこと | 理由 |
 |---|---|---|
-| タイムゾーン | 日本時間（`timezone(timedelta(hours=9))`） | 使うのは日本にいる 2 人だけで、日本には夏時間がないので +9 固定でずれない。Workers では `ZoneInfo("Asia/Tokyo")` が使えない（[試してわかった、設計で気をつけること](#試してわかった設計で気をつけること)） |
+| タイムゾーン | 日本時間（`timezone(timedelta(hours=9))`） | 使うのは日本にいる 2 人だけで、日本には夏時間がないので +9 固定でずれない。Workers では `ZoneInfo("Asia/Tokyo")` が使えない（[試してわかった、設計で気をつけること](#試してわかった設計で気をつけること)）。手元の Windows でも `ZoneInfoNotFoundError` になった（タイムゾーンのデータ `tzdata` を入れていないため。Step 4） |
 | 保存する形 | `YYYY-MM-DDTHH:MM:SS+09:00`（`isoformat(timespec="seconds")`）で固定 | `isoformat()` だけだとマイクロ秒が付き、しかもマイクロ秒が 0 のときは付かないので、文字の長さが変わる。長さと時差がそろっていれば、文字のまま比べても順番が正しい（`expires_at > ?` のような SQL が使える） |
 | 今の時刻の取り方 | 1 つの関数（`clock.now()`）からだけ取る。リクエストごとに 1 回だけ呼び、ルールには引数で渡す（[今の時刻の取り方](#今の時刻の取り方)） | 形をそろえるため。テストで「今」を決まった時刻にしやすくするため |
 | 表の初期値 | `DEFAULT CURRENT_TIMESTAMP` を使わない。日時はいつも Python から渡す | SQLite の `CURRENT_TIMESTAMP` は UTC で、`+00:00` も付かない（`2026-12-06 14:10:33`） |
@@ -1129,7 +1146,7 @@ Cookie には長いランダムな文字列（印）だけを入れ、「誰の�
 
 | 項目 | 決めたこと |
 |---|---|
-| 置き場所 | `migrations/`（`0001_create_users.sql` のような名前。番号は自動でふられる） |
+| 置き場所 | `migrations/`（`0001_create_tables.sql` のような名前。番号は自動でふられる） |
 | ファイルを作る | `wrangler d1 migrations create <データベース> <内容>` |
 | まだ当てていないものを見る | `wrangler d1 migrations list <データベース> --local`（本番は `--remote`） |
 | 当てる | `wrangler d1 migrations apply <データベース> --local`（本番は `--remote`） |
@@ -1142,7 +1159,7 @@ Cookie には長いランダムな文字列（印）だけを入れ、「誰の�
 |---|---|
 | 本番に当てたファイルは、あとから書きかえない。直したいときは新しい番号のファイルを足す | 記録の表はファイル名しか見ていないので、書きかえても本番には二度と当たらない。道具も気づいてくれないので、レビューで見る |
 | 取り消したいときも、「元に戻す」新しいファイルを足す | 取り消すコマンドがない（`create`・`list`・`apply` の 3 つだけ） |
-| ファイルの中に `BEGIN TRANSACTION`・`COMMIT` を書かない | ファイル 1 本がまるごと成功か、まるごとなかったことになるので、自分で書く必要がない。手元では書いても通ったが、本番の D1 で同じかは確かめていない |
+| ファイルの中に `BEGIN TRANSACTION`・`COMMIT` を書かない | ファイル 1 本がまるごと成功か、まるごとなかったことになるので、自分で書く必要がない。`migrations apply --local` では書いても通ったが、`d1 execute --local` に `BEGIN` を書くと「`state.storage.transaction()` を使って」というエラーで止まった（2026-12-09） |
 | 欄の制約・型を変えるときは、新しい表を作って中身をコピーし、古い表と入れかえる手順を書く | SQLite の `ALTER TABLE` でできるのは、表の名前を変える・欄を足す・欄の名前を変える・欄を消す、だけ |
 | 表の初期値に `CURRENT_TIMESTAMP` を使わない | [日時のタイムゾーン](#日時のタイムゾーン) のとおり |
 | マイグレーションは、古いコードのままでも動く形に限る。欄を足すのはよいが、欄・表を消す・名前を変えるときは、PR を 2 回に分ける（1 回目でコードがその欄を使わないようにして公開し、2 回目で消す） | CD は「当てる → 公開する」の順なので、その間の数十秒は「新しい表＋古いコード」で動く |
@@ -1163,12 +1180,17 @@ Cookie には長いランダムな文字列（印）だけを入れ、「誰の�
 | 5 | 同じファイルを Python の `sqlite3`（`executescript`）に番号順に当てる | そのまま当たった |
 | 6 | 当てる前の確認（「途中はデータベースが使えないかも。続ける？」） | 自動で動かしたときは「はい」として進んだ |
 
+#### 本番で試した結果（wrangler 4.171.0、2026-12-11）
+
+| 試したこと | 結果 |
+|---|---|
+| `migrations apply diary --remote` → `migrations list diary --remote` | 当たり、`list` は当てていないものがないと出た。5 つの表・2 つのインデックス・`d1_migrations` ができた。手元と同じ動き |
+
 まだ確かめていないこと:
 
 | # | 確かめること | いつ | だめだったら |
 |---|---|---|---|
-| 1 | 本番の D1（`--remote`）でも、手元と同じ動きをするか | Step 4 で本番の D1 に最初の表を作るとき | 本番はまだ空なので、作り直せば済む |
-| 2 | CI（GitHub Actions）から本番に当てられるか | Step 5（CD）を作るとき | 本番に当てるのだけ手で打つ |
+| 1 | CI（GitHub Actions）から本番に当てられるか | Step 5（CD）を作るとき | 本番に当てるのだけ手で打つ |
 
 | 選ばなかった案 | 選ばなかった理由 |
 |---|---|
@@ -1319,24 +1341,29 @@ diary/
 ├── .vscode/settings.json     # 保存時の整形・cSpell の辞書
 ├── docs/
 │   ├── design.md             # 設計（このファイル）
-│   └── notes/                # 質問メモ（web.md・database.md）
-├── src/                      # ★ Workers に送るもの（アプリのコード）
-│   ├── entry.py              # ★ 入り口（wrangler.jsonc の main）。Workers とつなぐだけの薄いファイル
-│   ├── workers_parts.py      # ★ Workers でしか動かない部品（D1 用の変換プラグ・PBKDF2）。名前は仮
-│   ├── diary/                # ★ アプリの中身（ルール・データベースの処理・画面）。分け方は「モジュール設計」
+│   └── notes/                # 質問メモ（python.md・web.md・database.md）
+├── src/                      # Workers に送るもの（アプリのコード）
+│   ├── entry.py              # 入り口（wrangler.jsonc の main）。Workers とつなぐだけの薄いファイル
+│   ├── workers_parts.py      # ★ Workers でしか動かない部品（D1 用の変換プラグ・PBKDF2）。名前は仮。中身ができるときに作る
+│   ├── diary/                # アプリの中身（ルール・データベースの処理・画面）。分け方は「モジュール設計」
 │   └── templates/            # ★ Jinja2 の HTML のひな形
 ├── public/                   # ★ CSS・JavaScript・PWA のアイコンなど、そのまま配るファイル
-├── migrations/               # ★ 表を作る・変える SQL のファイル（0001_create_users.sql …）
-├── scripts/                  # ★ 手元で打つ運用のコマンド（アカウントを作る、など）
-├── tests/                    # pytest のテスト（test_smoke.py は本物のテストができたら消す）
-├── wrangler.jsonc            # ★ Workers の設定（compatibility_date・D1 のつなぎ先など）
-├── .dev.vars.example         # ★ 手元の秘密情報（.dev.vars）に書く名前の見本。値はダミー
-├── package.json              # ★ wrangler（Node の道具）のバージョンを固定する
-├── package-lock.json         # ★ wrangler の正確なバージョン
+├── migrations/               # 表を作る・変える SQL のファイル（0001_create_tables.sql …）
+├── scripts/                  # 手元で打つ運用のコマンド（下の「運用のコマンド」）
+│   ├── d1.py                 # コマンドの共通部品。値を 16 進数にする・wrangler で D1 に SQL を流す
+│   └── create_account.py     # アカウントを作るコマンド
+├── tests/                    # pytest のテスト（「テストのファイルの分け方・名前」）
+├── wrangler.jsonc            # Workers の設定（compatibility_date・D1 のつなぎ先など）
+├── .dev.vars.example         # 手元の秘密情報（.dev.vars）に書く名前の見本。値はダミー
+├── package.json              # wrangler（Node の道具）のバージョンを固定する
+├── package-lock.json         # wrangler の正確なバージョン
 ├── .python-version           # 使う Python のバージョン
 ├── pyproject.toml            # 依存ライブラリ・ruff・pytest の設定
-└── uv.lock                   # 入れたライブラリの正確なバージョン
+├── uv.lock                   # 入れたライブラリの正確なバージョン（手元・CI 用）
+└── pylock.toml               # Workers に送るライブラリの正確なバージョン（pywrangler が作る）
 ```
+
+コミットしないもの（`.gitignore`）: `.wrangler/`（手元の D1 の中身）・`node_modules/`・`.dev.vars`・`python_modules/`（pywrangler が Workers に送るライブラリを置く所）。`.venv-workers/`（pywrangler が作る環境）は、中に自分の `.gitignore` を持っているので書かなくてよい。
 
 | フォルダ・ファイル | なぜ分けるか |
 |---|---|
@@ -1346,18 +1373,23 @@ diary/
 | `public/` | アプリ（Python）を通さずに配れるので速い。配り方は画面・PWA を作るときに確かめる |
 | `migrations/` | [マイグレーションの道具](#マイグレーションの道具) |
 | `scripts/` | 本番には送らず、手元から使うだけのもの |
+| `pylock.toml` をコミットする | `pywrangler` は、このファイルにある版を守って Workers に送る。コミットしないと、公開するたびに版が変わりうる。上げるときは `pywrangler sync --upgrade` |
 
-Step 4 でやること:
+- `pywrangler --help` には「`src/vendor` に入れる」と出るが古い。実際は `python_modules/` に入る（workers-py 1.17.9、2026-12-07）
+
+Step 4 でやったこと:
 
 | やること | 理由 |
 |---|---|
 | ~~最初に、`src/diary/` の中のファイルを Workers の中で import できるか確かめる~~ | 設計のときに手元の Workers（`pywrangler dev`）で確かめ、import できた（2026-12-06）。本番でも、最初に公開したときに動くことを見る |
-| `pyproject.toml` の pytest の設定に `pythonpath = ["src"]` を足す | テストから `diary` を import できるようにする（Step 3 と同じ） |
+| `pyproject.toml` の pytest の設定に `pythonpath = ["src", "scripts"]` を足す。ruff にも `src = [".", "src", "scripts"]` を足す | テストから `diary` と `scripts/` のファイルを import できるようにする。ruff は、import の並べ方（I001）で `diary`・`d1` を「自分のプロジェクトのもの」として扱う |
 | `.gitignore` に `.wrangler/`（手元の D1 の中身）・`node_modules/`・`.dev.vars`（手元の秘密情報）を足す。ほかに出てきたものも見て足す | 手元で動かすとできるもので、コミットしない。`.dev.vars` は [秘密情報](#秘密情報) |
 | `.dev.vars.example` を作ってコミットする | 手元の `.dev.vars` に何を書くかの見本（[秘密情報](#秘密情報)） |
 | Dependabot に npm（`package.json` の wrangler）を足す | 今は Python と Actions だけを見ている |
 | `uv add --dev httpx2` で入れ、`pyproject.toml` の `[tool.pytest]` に `anyio_mode = "auto"` を足す | URL のテスト・非同期のテストに使う（[テストの道具](#テストの道具)） |
-| 手元の D1 と `sqlite3` の `PRAGMA` の初期値を見比べる | 外部キーのように、初期値がちがう設定がほかにないか確かめる（[テスト用のデータベース](#テスト用のデータベース)） |
+| 手元の D1 と `sqlite3` の `PRAGMA` の初期値を見比べる | 外部キーのように、初期値がちがう設定がほかにないか確かめる（[テスト用のデータベース](#テスト用のデータベース)。結果もそこ） |
+| `tests/test_smoke.py` を消す | 仮のテスト。`tests/test_app.py` ができたので消した |
+| `python-multipart` が Workers の中で読みこめるか確かめる | 手元の Workers（`pywrangler dev`）で読みこめた（2026-12-07） |
 
 | 選ばなかった案 | 選ばなかった理由 |
 |---|---|
@@ -1411,7 +1443,7 @@ flowchart TB
 | ルール | `auth.py` | ログインのルール | パスワードが合うか、失敗 5 回で 15 分待ち、ログインの印を作る・確かめる・延ばす、ログアウト |
 | ルール | `passwords.py` | パスワードのハッシュの形を作る・読む・比べる | `pbkdf2_sha256$100000$<ソルト>$<ハッシュ>` を組み立てる・分解する |
 | ルール | `errors.py` | ルールが「だめ」と伝えるための失敗の種類 | 入力のまちがい・見つからない・ログインしていない |
-| ルール | `clock.py` | 今の時刻を取る。日時を保存する形にする | `deps.py` がリクエストごとに 1 回だけ呼ぶ（下の「今の時刻の取り方」） |
+| ルール | `clock.py` | 今の時刻を取る（`now`）。日時を保存する形にする（`to_text`） | `deps.py` がリクエストごとに 1 回だけ呼ぶ（下の「今の時刻の取り方」） |
 | データベース | `db.py` | SQL を書いた関数 | ユーザーをログイン名で探す、日記を保存する、ログイン状態の行を消す |
 
 ```mermaid
@@ -1465,7 +1497,7 @@ flowchart TB
 
 | 決めたこと | 理由 |
 |---|---|
-| UNIQUE に引っかかったときは、D1 用・`sqlite3` 用のどちらも、`errors.py` の同じ失敗に直して投げる（名前は Step 4 で決める）。UNIQUE かどうかは、エラーのメッセージが `UNIQUE constraint failed` を含むかで見分ける | エラーの種類が D1 と `sqlite3` でちがう。ルール（`entries.py`）は「その日はもう書いています」を出すだけでよくなる。`sqlite3` は外部キー・型（[データ型](#データ型)）のエラーも同じ `IntegrityError` なので、種類だけで決めると見まちがえる |
+| UNIQUE に引っかかったときは、D1 用・`sqlite3` 用のどちらも、`errors.py` の同じ失敗（`DuplicateError`）に直して投げる。UNIQUE かどうかは、エラーのメッセージが `UNIQUE constraint failed` を含むかで見分ける | エラーの種類が D1 と `sqlite3` でちがう。ルール（`entries.py`）は「その日はもう書いています」を出すだけでよくなる。`sqlite3` は外部キー・型（[データ型](#データ型)）のエラーも同じ `IntegrityError` なので、種類だけで決めると見まちがえる |
 | 窓口は `await` で呼ぶ形にそろえる | D1 が `await` を使うため。`sqlite3` 用は、中で `await` なしで呼ぶだけ |
 | どれを使うかは `deps.py` が決める | 本番は D1 用を渡す。テストでは FastAPI の差しかえ（`dependency_overrides`。Step 3 で試した）で `sqlite3` 用を渡す |
 | `sqlite3` 用は `tests/` に置く | テストでしか使わない |
@@ -1523,13 +1555,22 @@ flowchart TB
 | テストでは `entry.py` を使わず、`deps.py` を差しかえて `sqlite3` 用と `hashlib` 版を渡す | [データベースの差しかえ方](#データベースの差しかえ方) と同じ方法 |
 | PBKDF2 の関数の形は `await pbkdf2(パスワードのバイト列, ソルト, 回数)` → 32 バイト | Web Crypto が `await` を使うので、手元版も `await` で呼ぶ形にそろえる |
 | 手元版（アカウントを作るコマンド・テスト用）は `passwords.py` に置き、中で `hashlib.pbkdf2_hmac` を呼ぶ | `hashlib.pbkdf2_hmac` は Workers の中にないが、呼ばなければエラーにならない |
-| `js`・`pyodide`・`workers` を import してよいのは `entry.py` と `workers_parts.py` だけ。ruff の設定で、`diary/` の中で import したら止まるようにできるか、Step 4 で確かめる | うっかり `diary/` の中で import すると、テストが全部動かなくなる |
+| `js`・`pyodide`・`workers`・`asgi` を import してよいのは `entry.py` と `workers_parts.py` だけ。ruff の TID251（使ってはいけない import を止める）で全部のファイル（`tests/`・`scripts/` も）で止め、この 2 つだけ `per-file-ignores` で例外にする（`pyproject.toml`） | うっかり `diary/` の中で import すると、テストが全部動かなくなる。しかも手元では `pyodide` だけは止まらない（下の「試した結果」）ので、ruff で止める |
+| `workers_parts.py` は、中身（D1 用の変換プラグ・PBKDF2）を作るときに作る | 空のファイルを先に置いても使い道がない |
 | `src/` 直下のファイルの名前は、Python に元からあるもの（`platform`・`secrets` など）とぶつからないものにする | `src/` 直下は包みの名前が付かないため（[ディレクトリ構成](#ディレクトリ構成)） |
 
 | 選ばなかった案 | 選ばなかった理由 |
 |---|---|
 | `entry.py` に全部書く | `entry.py` が「入り口」と「部品」の 2 役になり、薄いファイルでなくなる |
 | `diary/` の中に置き、使う関数の中でだけ import する | 「`diary/` は全部 pytest で読みこめる」がくずれる |
+
+#### 試した結果（ruff 0.17.6・workers-py 1.17.9、2026-12-09）
+
+| 試したこと | 結果 |
+|---|---|
+| ruff の TID251 に `js`・`pyodide`・`workers`・`asgi` を書き、`diary/`・`tests/` で import する | 止まった。`entry.py` は `per-file-ignores` で通った |
+| 手元（`.venv`）で `js`・`workers`・`asgi` を import する | `No module named 'js'` で止まった（`asgi` は `workers.asgi` の古い呼び名で、中で `js` を読む） |
+| 手元で `pyodide` を import する | 止まらなかった。workers-py が連れてくる `pyodide-py`（314.0.8）が読みこまれ、`to_js([1])` が `[1]` を返した（本物の Workers とちがう動き）。テストがこっそり偽物で通ってしまうので、ruff で止める |
 
 #### 試した結果（手元の Workers・wrangler 4.171.0、2026-12-06）
 
@@ -1546,7 +1587,7 @@ flowchart TB
 
 | ファイル | 置くもの |
 |---|---|
-| `clock.py` | 日本時間の決まり（`JST`）、今の時刻を返す `now()`、保存する形（`YYYY-MM-DDTHH:MM:SS+09:00`）にする関数 |
+| `clock.py` | 日本時間の決まり（`JST`）、今の時刻を返す `now()`、保存する形（`YYYY-MM-DDTHH:MM:SS+09:00`）にする `to_text()`。`to_text` は、ほかのタイムゾーンの日時が来ても日本時間に直してから形にする |
 | `deps.py` | リクエストごとに 1 回 `clock.now()` を呼んで渡す |
 | ルール（`entries.py`・`auth.py`） | 時刻は引数 `now` で受け取る。`clock.now()` も `datetime.now()` も呼ばない。「今日」は `now.date()` |
 
@@ -1592,6 +1633,70 @@ Cookie を付けるのは、`app.py` に置く **ミドルウェア**（すべ�
 | ログインしていない URL（印を置かない） | ― | 付かなかった |
 
 - Workers の中でも同じかは、Step 6 で確かめる（[ログインの印](#ログインの印) の「まだ確かめていないこと」）
+
+### 運用のコマンド（`scripts/`）
+
+`scripts/` のコマンドは手元のパソコンで動くので、Workers の中の D1 用の変換プラグ（`deps.py`）は使えない。
+そこで、郵便を窓口に頼むように、wrangler（Cloudflare の道具）に SQL を渡して D1 に書いてもらう。
+
+| ファイル | 役目 |
+|---|---|
+| `scripts/d1.py` | コマンドの共通部品。`sql_text`（値を 16 進数にして SQL に入れる形にする）・`wrangler_args`（wrangler に渡す引数を組み立てる）・`run_sql`（wrangler を呼んで SQL を流す）・`D1Error` |
+| `scripts/create_account.py` | アカウントを作るコマンド。`name_problems`（ログイン名・表示名の確認）・`account_statements`（3 つの表に入れる SQL を組み立てる）・`parse_args`・`local_pepper`（`.dev.vars` から読む）・`main` |
+
+使い方（diary のいちばん上で打つ）:
+
+```bash
+uv run python scripts/create_account.py <ログイン名> <表示名>            # 手元の D1
+uv run python scripts/create_account.py <ログイン名> <表示名> --remote   # 本番の D1
+```
+
+流れ: 名前を確かめる → ペッパーを用意する → パスワードを 2 回聞く → パスワードのルール（[パスワード](#パスワード)）を確かめる → ハッシュにする → 3 つの文（`users` に入れる・ノートがなければ作る・メンバーにする）を 1 回で流す。
+
+| 決めたこと | 理由 |
+|---|---|
+| D1 には `wrangler d1 execute diary --local\|--remote --command <SQL>` を Python の `subprocess` で呼んで書く | 手元からも本番にも同じ書き方で届く。ほかの道具（Node から D1 を呼ぶ、など）を増やさない |
+| 値は `CAST(X'<16進数>' AS TEXT)` の形で SQL に入れる（`sql_text`） | `wrangler d1 execute` には、値を SQL と分けて渡す方法がない。そのまま `'...'` で囲むと、`'` を含む名前で SQL がこわれる（SQL インジェクション）。16 進数は `0-9a-f` しか出てこないので、何が入っていても SQL の形はこわれない。`CAST` しないと BLOB になり、STRICT の表に断られる（[質問メモ](notes/database.md)） |
+| 3 つの文は `\n` でつないで 1 回の `--command` で流す。`BEGIN`・`COMMIT` は書かない | 1 回で流せば、途中の 1 文が失敗すると全部取り消される（手元・本番の両方で確かめた）。`BEGIN` を書くとエラーになる |
+| 作った行の番号は、SQL の中のサブクエリ（`SELECT id FROM users WHERE login_name = …`）で探す | 1 回の実行の中で、前の文の `last_row_id` を Python に戻して使えないため |
+| ノートは `INSERT … SELECT … WHERE NOT EXISTS (SELECT 1 FROM notebooks)` で、なければだけ作る。メンバーにするノートは `min(id)` | 1 人目でも 2 人目でも同じコマンドで済む |
+| wrangler は `node node_modules/wrangler/bin/wrangler.js` で直接呼ぶ。`npx` は使わない | Windows の `npx` は `npx.CMD` で、`cmd.exe` を通る。試すと、SQL の中の `%PATH%` が展開されて別の文字に変わった。名前だけの `"npx"` は見つからなかった（`FileNotFoundError`） |
+| `cwd`（どのフォルダで動かすか）は diary のいちばん上（`ROOT`）にする | wrangler は今いるフォルダの `wrangler.jsonc` を読む。コマンドをどこから打っても同じ D1 に届く |
+| 終了コードが 0 でなければ、stderr に `UNIQUE constraint failed` があれば `DuplicateError`、ほかは `D1Error`（stderr の中身付き） | 「そのログイン名はもう使われています」だけは、利用者がわかる言葉で出す。D1 の窓口と同じ失敗（[データベースの差しかえ方](#データベースの差しかえ方)） |
+| 何も付けなければ手元、`--remote` で本番。確認の「本当に？（y/N）」は聞かない | 本番に書くのはアカウントを作るときだけで、ペッパーを貼る手間がそのまま確認になる |
+| ペッパーは、手元なら `.dev.vars` の `PEPPER`、本番なら `getpass`（打った文字を画面に出さない入力）で聞く。空なら、ハッシュを作る前に止める | 本番のペッパーはファイルに置かない（[秘密情報](#秘密情報)）。空のペッパーでハッシュを作ると、ログインできないアカウントができてしまう |
+| ログイン名・表示名はコマンドの引数、パスワードは `getpass` で 2 回聞く | パスワードを引数に書くと、bash の履歴に残る。2 回聞くのは打ちまちがい対策。`getpass` は VS Code の Git Bash でも文字が隠れた |
+| エラーは全部 stderr に出し、成功なら 0、失敗なら 1 を返す。ペッパー・パスワードは、どのメッセージにも出さない | 秘密情報が画面・ログに残らないようにする |
+| コマンドのファイルの最初で、`sys.path.insert(0, <diary の src/>)` を書いてから `diary` を import する | `pyproject.toml` に build-system（パッケージとして入れる設定）がないので、`uv run python scripts/…` からは `diary` が見えない。ruff はこの書き方で E402（import が上にない）を出さなかった |
+| ルール（パスワードの確認）は `src/diary/passwords.py`、16 進数・wrangler は `scripts/d1.py`、名前の確認と SQL の組み立ては `scripts/create_account.py` に置く | パスワードのルールは、パスワードを変えるコマンドでも使う。`d1.py` はほかの運用のコマンドでも使う |
+
+| 選ばなかった案 | 選ばなかった理由 |
+|---|---|
+| Node のスクリプトで、wrangler の `getPlatformProxy` から `env.DB.prepare().bind()` を使う（値を SQL と分けて渡せる） | 手元では動いたが、Node のコードが 1 つ増え、Python のテストで確かめられない |
+| 値を `'...'` で囲み、`'` を `''` に直して入れる | 直し忘れ・直しまちがいが 1 つあると SQL インジェクションになる。16 進数なら、直す決まりを覚えなくてよい |
+
+- 16 進数の形は、ウイルスのような「パソコンの中を見ているだけのもの」から見ると、ふつうの文字と同じくらい読める（16 進数は暗号ではない）。守っているのは SQL の形がこわれないことだけ
+
+テスト（`tests/test_d1.py`・`tests/test_create_account.py`）:
+
+| 決めたこと | 理由 |
+|---|---|
+| `account_statements` が組み立てた SQL は、`sqlite3` 用の窓口（`batch`）に流して、3 つの表に入るかを確かめる | 文字を見比べるより、本当に SQL として動くかがわかる |
+| `subprocess.run` は `monkeypatch` で偽物に差しかえ、渡された引数と、終了コード・stderr ごとの動きを確かめる | CI は `npm ci` をしないので `node_modules/` がない。本物の wrangler を前提にしない |
+| `main` のテストでは、`getpass`・`DEV_VARS`（`.dev.vars` の場所）・`run_sql`・`clock.now` を差しかえる。本物の `.dev.vars` は読まない | 手元のペッパーをテストに出さない。決まった時刻で、作成日時まで確かめる |
+| `main` を呼ぶテストは `async def` にしない | `main` の中の `asyncio.run` は、動いているイベントループの中では呼べない（試すと `RuntimeError`） |
+
+#### 試した結果（wrangler 4.171.0、2026-12-09〜12-11）
+
+| 試したこと | 結果 |
+|---|---|
+| `wrangler d1 execute --help` で、値を SQL と分けて渡す方法を探す | なかった（`--command`・`--file` だけ） |
+| `CAST(X'16進数' AS TEXT)` で日本語・絵文字・`'); DROP TABLE users; --`・空の文字を入れる（手元） | どれも値のまま入った。表は消えなかった |
+| 3 文のうち 3 文目だけ失敗させる（手元・本番） | どちらも全部取り消され、終了コードは 1 |
+| `--command` に `BEGIN TRANSACTION` を書く（手元） | エラーで止まった |
+| 同じログイン名で 2 回作る（手元） | stderr に `UNIQUE constraint failed` が出た → `DuplicateError` |
+| `run_sql` を `remote=True` で呼ぶ | 確認の質問は出ず、約 2 秒で終わった |
+| `create_account.py` で手元に 2 人・本番に試しの 1 人を作る | 3 つの表に入った。手元で作ったアカウントは、`verify_password` で正しいパスワードだけ通った。本番の試しのアカウントは Time Travel で消した（[バックアップ](#バックアップ)） |
 
 ## テスト方針
 
@@ -1641,6 +1746,7 @@ Cookie を付けるのは、`app.py` に置く **ミドルウェア**（すべ�
 | `migrations/` の表 | `sqlite3` 用の窓口で直接書きこむ | 正しい値は入り、型・形（日付・日時）・空・ログイン名の文字がまちがった値は断るか（[データ型](#データ型)）。`CHECK` の式は 1 文字ちがうだけで（`=` と `IS` など）だまって全部通すようになるので、テストで見張る |
 | `sqlite3` 用の窓口（`tests/`） | 直接呼ぶ | `all`・`first`・`run`・`batch` が決めた形で返すか。UNIQUE を自分の失敗に直すか。`batch` で 1 つ失敗したら全部取り消すか（D1 の代わりとして正しいか） |
 | URL（`pages.py`・`api.py`・`app.py`） | ふつうの `def` で `TestClient` を使う | URL ごとに成功を 1 つ。ログインしていなければログイン画面へ。読めないノート・日記は 404。保存したら 303。エラーは画面なら HTML・API なら JSON。Cookie の設定（JavaScript から読めない・HTTPS のときだけ・ほかのサイトからの送信に付けない）。ミドルウェアで期限が延びる。よそのサイトからの送信を断る（CSRF）。セキュリティヘッダーが付く。本文の `<script>` がエスケープされて出る |
+| 運用のコマンド（`scripts/`） | ふつうの関数として呼ぶ。wrangler・`getpass`・`.dev.vars`・時計は差しかえる（[運用のコマンド](#運用のコマンドscripts)） | 組み立てた SQL を `sqlite3` 用の窓口に流して、3 つの表に正しく入るか。名前・パスワードのまちがいを断るか。`main` が成功・失敗で 0・1 を返し、エラーを stderr に出すか |
 | pytest で動かせないもの（`entry.py`・`workers_parts.py`） | `pywrangler dev` で手で確かめる。確かめることの一覧を作っておく | D1 用の窓口の 4 つのメソッドと UNIQUE のエラー。PBKDF2 が手元版と同じ値になるか |
 
 | 決めたこと | 理由 |
@@ -1667,7 +1773,7 @@ Cookie を付けるのは、`app.py` に置く **ミドルウェア**（すべ�
 | テストに要るデータ（ユーザー 2 人・ノート・メンバー）は、fixture かテストの中で入れる。`migrations/` には入れない | `migrations/` は本番にも当たるので、テスト用のユーザーが本番に入ってしまう |
 
 - `check_same_thread=False` でも、`TestClient` はリクエストを 1 つずつ順番に処理するので、2 つのスレッドから同時には使われない
-- 外部キー・`GLOB` の長さのほかにも D1 と `sqlite3` で初期値のちがう設定がないかは、Step 4 で窓口を作るときに `PRAGMA` を見比べる
+- 外部キー・`GLOB` の長さのほかに、D1 と `sqlite3` で初期値のちがう設定はなかった（下の「`PRAGMA` を見比べた結果」）
 
 | 選ばなかった案 | 選ばなかった理由 |
 |---|---|
@@ -1683,6 +1789,14 @@ Cookie を付けるのは、`app.py` に置く **ミドルウェア**（すべ�
 | 外部キーの初期値（`PRAGMA foreign_keys`） | D1 は 1（存在しない `user_id` を入れると `FOREIGN KEY constraint failed`）。`sqlite3` は 0（そのまま入った） |
 | `sqlite3` で、つないだ直後に `PRAGMA foreign_keys = ON` を打つ | D1 と同じく断った。`ON DELETE CASCADE` も動いた |
 | `sqlite3` で `setlimit(SQLITE_LIMIT_LIKE_PATTERN_LENGTH, 50)` を打つ | 50 文字の `GLOB` は通り、51 文字は D1 と同じく `LIKE or GLOB pattern too complex` で断った |
+
+#### `PRAGMA` を見比べた結果（wrangler 4.171.0 の手元の D1・sqlite3 3.53.1、2026-12-09）
+
+| 試したこと | 結果 |
+|---|---|
+| D1 で `PRAGMA` を 1 つずつ読む | 読めたのは `foreign_keys`・`defer_foreign_keys`・`recursive_triggers`・`ignore_check_constraints`・`reverse_unordered_selects`・`legacy_alter_table`・`page_size` の 7 つだけ。ほかの約 30 個は `not authorized` で断られた（`case_sensitive_like` は値を返さなかった） |
+| 読めた 7 つを `sqlite3` と比べる | ちがったのは `foreign_keys` だけ（D1 は 1、`sqlite3` は 0）。窓口で `ON` にしているので、そろっている |
+| `LIKE` の大文字・小文字の扱い | 同じ（`'a' LIKE 'A'` は 1、`'Ä' LIKE 'ä'` は 0。英字だけ区別しない） |
 
 ### テストのファイルの分け方・名前
 
@@ -1700,7 +1814,9 @@ tests/
 ├── test_db.py           # SQL のくせがある所だけ
 ├── test_pages.py        # ↓ URL のテスト（TestClient）
 ├── test_api.py
-└── test_app.py          # エラーの出し分け・Cookie のミドルウェア・エラーの記録
+├── test_app.py          # エラーの出し分け・Cookie のミドルウェア・エラーの記録
+├── test_d1.py           # ↓ scripts/ のファイルと 1 対 1
+└── test_create_account.py
 ```
 
 | 決めたこと | 理由 |
@@ -1708,7 +1824,7 @@ tests/
 | `src/diary/xxx.py` のテストは `tests/test_xxx.py`。サブフォルダは作らない | 探しやすい。[モジュール設計](#モジュール設計) と同じく、10 個くらいなら平らで足りる。サブフォルダがないので、`__init__.py` がなくてもファイル名はぶつからない |
 | 2 つ以上のファイルで使う fixture（`db`・決まった時刻 `now`・テスト用のペッパー・ユーザー 2 人とノート・`client`）は `conftest.py` に置く。1 つのファイルでしか使わないものは、そのファイルに置く | `conftest.py` は pytest が自動で読むので import がいらない。何でも入れると長くなるので、共通のものだけにする |
 | テストの関数の名前は `test_<何をすると>_<どうなる>` を英語で書き、成功と失敗が対になるようにする（例: `test_create_accepts_today` と `test_create_rejects_tomorrow`） | 名前を見れば、何が壊れたかがわかる。ペアがそろっているかも名前で見つけやすい |
-| `test_smoke.py` は、本物のテストができたら消す | 仮のテスト |
+| `scripts/xxx.py` のテストも `tests/test_xxx.py` に並べる | pytest の `pythonpath` に `scripts` を足したので、`tests/` から import できる |
 
 | 選ばなかった案 | 選ばなかった理由 |
 |---|---|
@@ -1722,7 +1838,7 @@ tests/
 | `tests/sqlite_db.py` を、`conftest.py` とテストから `from sqlite_db import ...` で読む（`__init__.py` なし） | 読めた。ruff も通った |
 | `[tool.pytest]`（pytest 9 の書き方）に `anyio_mode = "auto"` を書き、`conftest.py` に `async def` の fixture を置く | 効いた。わざとまちがえると失敗した |
 
-- `pywrangler dev` で手で確かめることの一覧（[何をテストするか](#何をテストするか)）は、テストのファイルではないので、置き場所は Step 4 で決める
+- `pywrangler dev` で手で確かめることの一覧（[何をテストするか](#何をテストするか)）は、テストのファイルではないので、置き場所は `workers_parts.py` を作るときに決める（Step 4 では作らなかった）
 
 ## 環境構成
 
@@ -1753,13 +1869,29 @@ tests/
 
 - あとでステージングが要るようになったら、wrangler の設定の環境を足すしくみ（`env`）で足せる見こみ。まだ試していないので、足すときに確かめる
 
+#### 手元の PC で要る設定（Windows）
+
+| 設定 | 理由 |
+|---|---|
+| `~/.bashrc` に `export PYTHONUTF8=1` を書く | Windows の Python は、何も言わないとファイルを cp932（Windows の日本語の文字コード）で読む。`pywrangler` が日本語のコメントのある `wrangler.jsonc` を読んで止まった（Step 4）。Python 3.15 からは UTF-8 が初期値になるので、要らなくなる見こみ |
+
+#### 本番の D1 を作った結果（wrangler 4.171.0、2026-12-11）
+
+| 試したこと | 結果 | どうするか |
+|---|---|---|
+| `npx wrangler d1 create diary --location apac` | 本番の D1 ができた（場所はアジア太平洋）。最後に「設定に足す？」と聞かれ、はいにすると `wrangler.jsonc` に 2 つ目の D1（binding `diary`・`remote: true`）が足された | 足された 2 つ目は消し、もとの binding `DB` に `database_id` だけを書いた。`remote: true` だと、`pywrangler dev` でも本番の D1 につながってしまう。`d1 execute diary` の当たり先も変わった |
+| `wrangler.jsonc` に `database_id` を書く | 手元の D1 のファイル（`.wrangler/` の中）の名前が変わり、空の D1 になった | `migrations apply diary --local` を当て直し、手元のアカウントを作り直した。古いファイルは消した |
+| `npx wrangler d1 migrations apply diary --remote` | 当たった（[マイグレーションの道具](#マイグレーションの道具)） | ― |
+
+- 本番が空のうちに、`--remote` で型・取り消し・アカウントを作るコマンドを試した（[データ型](#データ型)・[運用のコマンド](#運用のコマンドscripts)）。試しに入れた行は Time Travel で消し、本番は表だけがある空の状態に戻した
+
 ### 秘密情報
 
 **秘密情報** は「漏れたら困るので、コードに書かない値」。家の鍵を玄関マット（GitHub）の下に置かないのと同じ。
 
 | 秘密情報 | 何に使う | 本番の置き場所 | 手元（開発用）の置き場所 | テスト |
 |---|---|---|---|---|
-| ペッパー（`PEPPER`） | パスワードのハッシュに混ぜる鍵（[パスワードの保存のしかた](#パスワードの保存のしかた)） | Workers の秘密情報（`wrangler secret put PEPPER`） | `.dev.vars`（本番とは別の値） | `conftest.py` に書いた決まった文字（秘密ではない） |
+| ペッパー（`PEPPER`） | パスワードのハッシュに混ぜる鍵（[パスワードの保存のしかた](#パスワードの保存のしかた)） | Workers の秘密情報（`wrangler secret put PEPPER`）。控えはパスワード管理アプリ（Bitwarden）だけ | `.dev.vars`（本番とは別の値） | テストの中に書いた決まった文字（秘密ではない） |
 | Cloudflare の API トークン | CD（GitHub Actions）から公開・マイグレーションをする | GitHub の Environment `production` の Secrets（`CLOUDFLARE_API_TOKEN`。[CD](#cdciyml-の-deploy-ジョブ)） | 置かない（手元は `wrangler login` で入る） | 使わない |
 
 - D1 にはパスワードがない。Worker には設定のつなぎ先（binding）で渡される
@@ -1771,8 +1903,10 @@ tests/
 | 手元に書く名前の見本として `.dev.vars.example` をコミットする。中身は名前とダミーの値だけ（`APP_ENV=development`・`PEPPER=` の後ろに「`token_hex(32)` の結果を入れる」と書く）。使うときはコピーして `.dev.vars` にし、ペッパーを作って入れる（Step 4） | `.dev.vars` はコミットしないので、PC を買いかえたとき・clone し直したときに、何を書けばいいかわからなくなる。鍵そのものは渡さず、「ここに鍵を入れる」と書いた空のキーホルダーだけを配る |
 | 開発用と本番のペッパーは別の値にする。作り方は `python -c "import secrets; print(secrets.token_hex(32))"`（32 バイトの乱数） | 手元のペッパーが漏れても、本番のハッシュは守られる |
 | `deps.py` は、ペッパーがない・空なら、ログインを通さずにエラー（500）にする。テストでも確かめる | 本番で設定し忘れても動いてしまうと、ペッパーなしのハッシュでアカウントができ、あとで設定したときに全員ログインできなくなる |
-| 本番のペッパーはどこにも控えない。なくしたら新しく作り、2 人分のパスワードをコマンドで設定し直す | 控えると、漏れる場所が 1 つ増える。2 人なら設定し直す手間は小さい |
-| ペッパーをチャット・コミット・コマンドの文字に書かない | `wrangler secret put PEPPER` は値を聞いてくる形なので、コマンドに直接書かずに済む見こみ（本番をさわるので未確認。Step 4 で確かめる） |
+| 本番のペッパーは、パスワード管理アプリ（Bitwarden。無料プラン）にだけ控える（Step 4） | アカウントを作る・パスワードを変えるコマンドは手元の PC でハッシュを作るので、本番と同じペッパーがいる。Workers の秘密情報は入れられても読み出せない。この PC はもともと `wrangler login` で本番の D1 を読み書きできるので、ここに控えても危なさはほとんど増えない |
+| 控えをなくしたら、新しく作って置き直し、2 人分のパスワードをコマンドで設定し直す | 日記は消えない。2 人なら設定し直す手間は小さい |
+| ペッパーをチャット・コミット・コマンドの文字（引数）に書かない。コマンドは `getpass`（画面に出さない入力）で聞き、`print` もエラー文にも出さない。貼ったらクリップボード（Win+V の履歴も）を消す | 引数は bash の履歴に残る。画面やログからも漏れる |
+| 日記のパスワードは、ほかのサービスで使っていないものにする（2 人に伝える） | ペッパーが守るのはパスワードのほう。漏れて困るのは、同じパスワードをほかでも使っているとき |
 
 #### 試した結果（wrangler 4.171.0・`pywrangler dev`、2026-12-07）
 
@@ -1785,11 +1919,13 @@ tests/
 | `.dev.vars` と `.env` の両方 | `.dev.vars` の値 | `.dev.vars` の値（`.env` は読まない） | 同上 |
 | `.env` だけ | `vars` のまま（`.env` に書いていないため） | `.env` の値 | `Using secrets defined in .env` |
 
-まだ確かめていないこと:
+#### 本番に置いた結果（wrangler 4.171.0、2026-12-11）
 
-| # | 確かめること | いつ | だめだったら |
-|---|---|---|---|
-| 1 | `wrangler secret put PEPPER` が値を聞いてくる形で、コマンドの文字に値が残らないか | Step 4 で本番にペッパーを置くとき | ダッシュボードの画面から設定する |
+| 試したこと | 結果 |
+|---|---|
+| `npx wrangler secret put PEPPER` | 値を聞いてくる形だった。打ったコマンドの文字に値は入らないので、bash の履歴にも残らない。値を貼ったときに画面に出たかは、覚えておらず未確認 |
+| 置く前の `wrangler secret list` | Worker をまだ公開していなかったので、「新しい Worker なら先に `wrangler deploy` を」と出た。`secret put` はそのまま通った |
+| 置いたあとの `wrangler secret list` | `PEPPER`（`secret_text`）の**名前だけ**が出る。値は出ない |
 
 ### 開発用と本番の切りかえ方
 
@@ -1872,7 +2008,7 @@ tests/
 
 | 決めたこと | 理由 |
 |---|---|
-| CD の `deploy` ジョブで、マイグレーションの直前に `wrangler d1 time-travel info <データベース> --remote` を打ち、戻す印（bookmark）を Actions のログに残す。Step 4 の最初の表（本番が空）から同じ手順にする | 戻す所がはっきりする。ログの時刻から「1 分前」を人が読みとると、時刻のずれ（UTC など）でまちがえやすい |
+| CD の `deploy` ジョブで、マイグレーションの直前に `wrangler d1 time-travel info <データベース>` を打ち、戻す印（bookmark）を Actions のログに残す。Step 4 の最初の表（本番が空）から同じ手順にした | 戻す所がはっきりする。ログの時刻から「1 分前」を人が読みとると、時刻のずれ（UTC など）でまちがえやすい |
 | データを書きかえる・消すマイグレーションの PR だけは、マージの前に手で写しを取る。PR の本文に「データを書きかえる」と、写しを取ったことを書く | 写しは 7 日をこえても残るので、あとで変換のまちがいに気づいたときにも使える。表・欄を足すだけなら、印で十分 |
 | 公開して壊れたときは、まずコードだけ前の版に戻す。表を Time Travel で戻すのは、データそのものが壊れたときだけ | マイグレーションは古いコードでも動く形に限っている（[マイグレーションの道具](#マイグレーションの道具)）ので、ふつうはコードを戻せば動く。表を戻すと、そのあとに書いた日記も消える |
 
@@ -1885,7 +2021,7 @@ tests/
 
 | # | 確かめること | いつ | だめだったら |
 |---|---|---|---|
-| 1 | `time-travel info` を CI から打てるか。API トークンの権限で足りるか。印がどんな形で出るか | Step 5 で CD を作るとき | ログの時刻から戻す形にする |
+| 1 | `time-travel info` を CI から打てるか。API トークンの権限で足りるか（印の形は、手元から打って確かめた。下の「本番で試した結果」） | Step 5 で CD を作るとき | ログの時刻から戻す形にする |
 
 #### 試した結果（手元の D1・wrangler 4.171.0、2026-12-07）
 
@@ -1895,6 +2031,13 @@ tests/
 | それを空のデータベースに戻して 1 行入れる | 新しい行は 4。消した 3 は使い回されなかった |
 | マイグレーションを当てたデータベースを書き出す | `d1_migrations`（マイグレーションのスタンプ帳）も書き出された。戻した先で `migrations list` を打つと「当てるものはない」と出た |
 | 中身の入ったデータベースに、別の書き出しファイルを重ねて戻す | ファイルの頭の `DELETE FROM sqlite_sequence;` が、もともとあったほかの表のカウンターまで消した |
+
+#### 本番で試した結果（wrangler 4.171.0、2026-12-11、本番が空のうち）
+
+| 試したこと | 結果 |
+|---|---|
+| `wrangler d1 time-travel info diary --remote` | `Unknown argument: remote` で止まった。`time-travel` は **いつも本番**に対して動くコマンドで、`--remote` がない（ヘルプに「This command acts on remote D1 Databases」）。`--remote` を付けずに打つと `Resource location: remote` と出て、印（bookmark）と、戻すコマンドが出た |
+| 印を取る → 本番に試しの行を入れる → `wrangler d1 time-travel restore diary --bookmark=<印>` | `OK to proceed (y/N)` と聞かれ、`y` で戻った。表とマイグレーションの記録は残り、試しの行だけが消えた。何も打たずに Enter なら「やめる」（大文字の `N` が初期値） |
 
 ## CI / CD
 
@@ -1979,10 +2122,12 @@ API トークンは「CD が Cloudflare を操作するための合鍵」。ど�
 |---|---|---|
 | Python のライブラリ（`pyproject.toml`・`uv.lock`） | `uv` | `chore` |
 | CI の部品（`ci.yml` の checkout・setup-uv） | `github-actions` | `ci` |
+| wrangler（`package.json`・`package-lock.json`） | `npm` | `chore` |
 
 - Dependabot の PR でも CI が動く。緑なら中身を見てマージ、赤なら何が変わったかを確かめる
 - 自動ではマージしない
 - PR が多くなってきたら、`groups` でまとめることを考える
+- Dependabot が `uv.lock` を上げても、Workers に送る版を決める `pylock.toml`（[ディレクトリ構成](#ディレクトリ構成)）は上がらない見こみ（まだ確かめていない）。`pywrangler` は `pylock.toml` の版を守るので、手元・CI と本番で版がずれうる。どうそろえるかは Step 5（CD）で決める
 
 ### README のバッジ
 
@@ -2005,11 +2150,37 @@ API トークンは「CD が Cloudflare を操作するための合鍵」。ど�
 
 ## 運用手順
 
-（作ったあとに書く）
+### アカウントを作る
 
-書くこと:
+コマンドのしくみは [運用のコマンド](#運用のコマンドscripts)。diary のいちばん上で打つ。
 
-- アカウントを作るコマンド
+手元（開発用）:
+
+1. `.dev.vars` に `PEPPER` があることを確かめる（なければ `.dev.vars.example` を見て作る）
+2. `uv run python scripts/create_account.py <ログイン名> <表示名>` を打つ
+3. パスワードを 2 回打つ（文字は画面に出ない）
+
+本番:
+
+1. 本人に、日記のパスワードはほかのサービスで使っていないものにするよう伝える。もう 1 人のパスワードは本人が打つ
+2. `uv run python scripts/create_account.py <ログイン名> <表示名> --remote` を打つ
+3. 「本番のペッパー」と聞かれたら、Bitwarden から本番の `PEPPER` をコピーして貼る（文字は画面に出ない）
+4. パスワードを 2 回打つ
+5. 「本番の D1 に … を作りました」と出たら、クリップボードを消す（Win+V の履歴からも消す）
+
+- ログイン名は半角の小文字と数字だけ。表示名は空白だけはだめ
+- 「もう使われています」と出たら、そのログイン名はもうある。ほかの失敗なら何も書かれていない（3 つの表は全部入るか、全部入らない）
+
+### 試しの行を本番から消す（Time Travel）
+
+本番が空のうちに試すときに使う。日記が入ったあとは、ほかの人の書きこみも一緒に戻るので使わない（[バックアップ](#バックアップ)）。
+
+1. 試す前に `npx wrangler d1 time-travel info diary` で印（bookmark）を控える（`--remote` は付けない。いつも本番に対して動く）
+2. 試す
+3. `npx wrangler d1 time-travel restore diary --bookmark=<印>` を打ち、`OK to proceed (y/N)` に `y` と答える
+
+### これから書くこと
+
 - パスワードを変えるコマンド
 - その人のログインを全部切るコマンド（iPhone をなくしたとき）
 - ログインできなくなった（15 分待ち）ときに、すぐ解除するコマンド
@@ -2030,4 +2201,3 @@ API トークンは「CD が Cloudflare を操作するための合鍵」。ど�
 |---|---|
 | 写真の置き場所（あとで作る機能） | D1 に入れると 500 MB（有料でも 10 GB）がすぐにいっぱいになる。ファイル置き場（Cloudflare の R2 など）に置き、D1 には「どの写真か」だけを保存する形にする。写真を作るときに決める |
 | 本番の URL（サブドメイン） | 今の URL の真ん中（サブドメイン）がメールアドレスの前半と同じ（[試してわかった、設計で気をつけること](#試してわかった設計で気をつけること)）。変えるかどうかを Step 5 で公開するときに決める。CSRF で比べる「本番のドメイン」もこれで決まる（[CSRF の守り方](#csrf-の守り方)） |
-| アカウントを作るコマンドが D1 に書く方法 | `scripts/` は手元で動くので、`deps.py` の D1 用の変換プラグは使えない。`wrangler d1 execute` を呼ぶ、など。ログイン名などを SQL に入れるので、SQL インジェクションに気をつける（値を SQL と分けて渡せるか）。Step 4 で試してから決める（モジュールの分け方には影響しない） |

@@ -36,6 +36,13 @@
     "AUTOINCREMENT",
     "setlimit",
     "HSTS",
-    "OWASP"
+    "OWASP",
+    "pylock",
+    "venv",
+    "asgi",
+    "Bitwarden",
+    "getpass",
+    "PYTHONUTF",
+    "Hanako"
   ]
 }
