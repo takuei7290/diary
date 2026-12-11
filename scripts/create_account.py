@@ -5,6 +5,7 @@
     uv run --locked python scripts/create_account.py --remote <ログイン名> <表示名> # 本番の D1
 """
 
+import argparse
 import string
 import sys
 from pathlib import Path
@@ -12,10 +13,11 @@ from pathlib import Path
 # scripts/ から src/diary を import できるように、src/ を探す場所に足す
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from d1 import sql_text
+from d1 import ROOT, sql_text
 
 LOGIN_NAME_CHARS = string.ascii_lowercase + string.digits
 NOTEBOOK_NAME = "ふたりの日記"
+DEV_VARS = ROOT / ".dev.vars"
 
 
 def name_problems(login_name, display_name):
@@ -48,3 +50,29 @@ def account_statements(login_name, display_name, password_hash, now):
         " (SELECT min(id) FROM notebooks));"
     )
     return [add_user, add_notebook, add_membership]
+
+
+def parse_args(argv):
+    """コマンドの後ろに書いたもの（argv）を、ログイン名・表示名・remote に読み分ける"""
+    parser = argparse.ArgumentParser(
+        description="アカウントを作る（ユーザー・ノート・メンバーを D1 に書く）"
+    )
+    parser.add_argument("login_name", help="ログイン名（小文字の英数字）")
+    parser.add_argument("display_name", help="表示名")
+    parser.add_argument(
+        "--remote",
+        action="store_true",
+        help="本番の D1 に書く（付けなければ手元の D1）",
+    )
+    return parser.parse_args(argv)
+
+
+def local_pepper(path):
+    """手元の .dev.vars（path）から PEPPER の値を返す。ファイルや行がなければ空の文字列"""
+    if not path.exists():
+        return ""
+    for line in path.read_text(encoding="utf-8").splitlines():
+        name, _, value = line.partition("=")
+        if name.strip() == "PEPPER":
+            return value.strip()
+    return ""

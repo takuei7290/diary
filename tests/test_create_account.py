@@ -2,7 +2,15 @@
 
 import pytest
 
-from create_account import NOTEBOOK_NAME, account_statements, name_problems
+from create_account import (
+    DEV_VARS,
+    NOTEBOOK_NAME,
+    account_statements,
+    local_pepper,
+    name_problems,
+    parse_args,
+)
+from d1 import ROOT
 from diary.errors import DuplicateError
 
 # --- name_problems: ログイン名・表示名のルール ---
@@ -151,3 +159,72 @@ async def test_account_statements_keeps_tricky_display_name_as_text(db):
     assert await db.all("SELECT display_name FROM users") == [
         {"display_name": "x'); DROP TABLE users; --"}
     ]
+
+
+# --- parse_args: コマンドの後ろを読み分ける ---
+
+
+def test_parse_args_writes_to_local_by_default():
+    args = parse_args(["hanako", "花子"])
+
+    assert (args.login_name, args.display_name, args.remote) == (
+        "hanako",
+        "花子",
+        False,
+    )
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        pytest.param(["--remote", "hanako", "花子"], id="flag-first"),
+        pytest.param(["hanako", "花子", "--remote"], id="flag-last"),
+    ],
+)
+def test_parse_args_writes_to_remote_only_with_flag(argv):
+    args = parse_args(argv)
+
+    assert (args.login_name, args.display_name, args.remote) == ("hanako", "花子", True)
+
+
+def test_parse_args_stops_when_display_name_is_missing(capsys):
+    with pytest.raises(SystemExit) as stopped:
+        parse_args(["hanako"])
+
+    assert stopped.value.code == 2
+    assert "display_name" in capsys.readouterr().err
+
+
+# --- local_pepper: 手元の .dev.vars から PEPPER を読む。本物の .dev.vars は読まない ---
+
+
+def test_dev_vars_is_dev_vars_at_root():
+    # pywrangler dev が読むのと同じ、ルートの .dev.vars
+    assert DEV_VARS == ROOT / ".dev.vars"
+
+
+def test_local_pepper_reads_pepper_line(tmp_path):
+    path = tmp_path / ".dev.vars"
+    path.write_bytes(b"# PEPPER=comment\r\nAPP_ENV=development\r\nPEPPER= abc123 \r\n")
+
+    assert local_pepper(path) == "abc123"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("APP_ENV=development\nPEPPER=\n", id="empty-value"),
+        pytest.param("APP_ENV=development\n", id="no-pepper-line"),
+        pytest.param("# PEPPER=abc123\n", id="only-comment"),
+        pytest.param("PEPPER_OLD=abc123\n", id="other-name"),
+    ],
+)
+def test_local_pepper_returns_empty_without_pepper(tmp_path, text):
+    path = tmp_path / ".dev.vars"
+    path.write_text(text, encoding="utf-8")
+
+    assert local_pepper(path) == ""
+
+
+def test_local_pepper_returns_empty_without_file(tmp_path):
+    assert local_pepper(tmp_path / ".dev.vars") == ""
