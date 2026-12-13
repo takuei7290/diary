@@ -842,7 +842,7 @@ Web アプリでほぼ必ず対策する攻撃。具体的なやり方は、表�
 | GET（見るだけ） | 見ない | 通す |
 | POST など（データを変える） | `same-origin` か `none` | 通す |
 | | `same-site`・`cross-site` | 断る（403。[エラーの種類](#エラーの種類と書いてある場所) の 8） |
-| | ない | `Origin` が自分（本番のドメイン）と同じなら通す。ちがう・`Origin` もないなら断る |
+| | ない | `Origin` が自分（本番のドメイン `https://diary.takulab.workers.dev`。[本番の URL](#本番の-url)）と同じなら通す。ちがう・`Origin` もないなら断る |
 
 | 決めたこと | 理由 |
 |---|---|
@@ -1190,7 +1190,8 @@ Cookie には長いランダムな文字列（印）だけを入れ、「誰の�
 
 | # | 確かめること | いつ | だめだったら |
 |---|---|---|---|
-| 1 | CI（GitHub Actions）から本番に当てられるか | Step 5（CD）を作るとき | 本番に当てるのだけ手で打つ |
+| 1 | CI（GitHub Actions）から本番に当てられるか。トークンの権限（D1 の編集）で `migrations apply --remote` が通ることは、手元から確かめた（[CD](#cdciyml-の-deploy-ジョブ)） | Step 5 の PR をマージして CD が初めて動いたとき | 本番に当てるのだけ手で打つ |
+| 2 | 当てるものがあるとき、wrangler が「当てますか？」と聞いて、答える人のいない CI で止まらないか（Step 5 では当てるものがなく、聞かれなかった） | 新しいマイグレーションを作るとき（Step 6 のあたり） | 聞かずに当てるやり方を wrangler のヘルプで探す |
 
 | 選ばなかった案 | 選ばなかった理由 |
 |---|---|
@@ -1325,7 +1326,7 @@ Cloudflare Workers（Python）＋ D1 に、メモを書いて読むだけの小�
 | `NOT NULL` は空の文字列（`''`）を断らない。フォームを空で送ると `''` が保存された | 本文のチェック。サーバーで確かめ、表にも `CHECK` を付けて二重に守る |
 | `dev` は手元の D1、`deploy` は Cloudflare の D1 につながる。表は両方に作る必要がある | 環境構成・[マイグレーションの道具](#マイグレーションの道具)（`--local` と `--remote` で両方に当てる） |
 | `http://` でも開けてしまう（`https://` に移らない） | セキュリティヘッダー・ログインの印の守り方 |
-| URL の真ん中（サブドメイン）がメールアドレスの前半と同じ | 本番の URL。Step 5 で決める（[未決事項](#未決事項)） |
+| URL の真ん中（サブドメイン）がメールアドレスの前半と同じ | 本番の URL。Step 5 で `takulab` に変えた（[本番の URL](#本番の-url)） |
 | ひな形を作るツールでは、Python は「beta」と表示される | 公開先のリスク。だめになったときの切り替え先（PostgreSQL など）を頭に置いておく |
 
 ## ディレクトリ構成
@@ -1336,7 +1337,7 @@ Cloudflare Workers（Python）＋ D1 に、メモを書いて読むだけの小�
 ```text
 diary/
 ├── .github/
-│   ├── workflows/ci.yml      # CI（pytest・ruff）
+│   ├── workflows/ci.yml      # CI（pytest・ruff）と CD（deploy ジョブ）
 │   └── dependabot.yml        # 依存ライブラリ・Actions の更新
 ├── .vscode/settings.json     # 保存時の整形・cSpell の辞書
 ├── docs/
@@ -1353,7 +1354,7 @@ diary/
 │   ├── d1.py                 # コマンドの共通部品。値を 16 進数にする・wrangler で D1 に SQL を流す
 │   └── create_account.py     # アカウントを作るコマンド
 ├── tests/                    # pytest のテスト（「テストのファイルの分け方・名前」）
-├── wrangler.jsonc            # Workers の設定（compatibility_date・D1 のつなぎ先など）
+├── wrangler.jsonc            # Workers の設定（compatibility_date・D1 のつなぎ先・workers.dev と版の URL など）
 ├── .dev.vars.example         # 手元の秘密情報（.dev.vars）に書く名前の見本。値はダミー
 ├── package.json              # wrangler（Node の道具）のバージョンを固定する
 ├── package-lock.json         # wrangler の正確なバージョン
@@ -1381,7 +1382,7 @@ Step 4 でやったこと:
 
 | やること | 理由 |
 |---|---|
-| ~~最初に、`src/diary/` の中のファイルを Workers の中で import できるか確かめる~~ | 設計のときに手元の Workers（`pywrangler dev`）で確かめ、import できた（2026-12-06）。本番でも、最初に公開したときに動くことを見る |
+| ~~最初に、`src/diary/` の中のファイルを Workers の中で import できるか確かめる~~ | 設計のときに手元の Workers（`pywrangler dev`）で確かめ、import できた（2026-12-06）。本番でも、最初に公開したとき（Step 5、2026-12-12）に動いた |
 | `pyproject.toml` の pytest の設定に `pythonpath = ["src", "scripts"]` を足す。ruff にも `src = [".", "src", "scripts"]` を足す | テストから `diary` と `scripts/` のファイルを import できるようにする。ruff は、import の並べ方（I001）で `diary`・`d1` を「自分のプロジェクトのもの」として扱う |
 | `.gitignore` に `.wrangler/`（手元の D1 の中身）・`node_modules/`・`.dev.vars`（手元の秘密情報）を足す。ほかに出てきたものも見て足す | 手元で動かすとできるもので、コミットしない。`.dev.vars` は [秘密情報](#秘密情報) |
 | `.dev.vars.example` を作ってコミットする | 手元の `.dev.vars` に何を書くかの見本（[秘密情報](#秘密情報)） |
@@ -1747,6 +1748,7 @@ uv run python scripts/create_account.py <ログイン名> <表示名> --remote  
 | `sqlite3` 用の窓口（`tests/`） | 直接呼ぶ | `all`・`first`・`run`・`batch` が決めた形で返すか。UNIQUE を自分の失敗に直すか。`batch` で 1 つ失敗したら全部取り消すか（D1 の代わりとして正しいか） |
 | URL（`pages.py`・`api.py`・`app.py`） | ふつうの `def` で `TestClient` を使う | URL ごとに成功を 1 つ。ログインしていなければログイン画面へ。読めないノート・日記は 404。保存したら 303。エラーは画面なら HTML・API なら JSON。Cookie の設定（JavaScript から読めない・HTTPS のときだけ・ほかのサイトからの送信に付けない）。ミドルウェアで期限が延びる。よそのサイトからの送信を断る（CSRF）。セキュリティヘッダーが付く。本文の `<script>` がエスケープされて出る |
 | 運用のコマンド（`scripts/`） | ふつうの関数として呼ぶ。wrangler・`getpass`・`.dev.vars`・時計は差しかえる（[運用のコマンド](#運用のコマンドscripts)） | 組み立てた SQL を `sqlite3` 用の窓口に流して、3 つの表に正しく入るか。名前・パスワードのまちがいを断るか。`main` が成功・失敗で 0・1 を返し、エラーを stderr に出すか |
+| CD の設定（`ci.yml` の `deploy` ジョブ・`wrangler.jsonc`） | `ci.yml` は `yaml.safe_load`（`pyyaml`）で辞書にして見る。`wrangler.jsonc` はコメント・行の最後の `,` があり `json` で読めないので、コメントでない行を文字で比べる | `needs: check`・`if`・`environment`・`concurrency`、wrangler を使う手順の順番とコマンド、鍵が wrangler を使う手順にだけ渡ること、`check` から鍵が読めないこと、`workers_dev: true`・`preview_urls: false`。どれも、まちがえても CI は緑のままになる所 |
 | pytest で動かせないもの（`entry.py`・`workers_parts.py`） | `pywrangler dev` で手で確かめる。確かめることの一覧を作っておく | D1 用の窓口の 4 つのメソッドと UNIQUE のエラー。PBKDF2 が手元版と同じ値になるか |
 
 | 決めたこと | 理由 |
@@ -1816,7 +1818,8 @@ tests/
 ├── test_api.py
 ├── test_app.py          # エラーの出し分け・Cookie のミドルウェア・エラーの記録
 ├── test_d1.py           # ↓ scripts/ のファイルと 1 対 1
-└── test_create_account.py
+├── test_create_account.py
+└── test_deploy_config.py # ↓ 設定のファイル（ci.yml の deploy ジョブ・wrangler.jsonc）
 ```
 
 | 決めたこと | 理由 |
@@ -1824,6 +1827,7 @@ tests/
 | `src/diary/xxx.py` のテストは `tests/test_xxx.py`。サブフォルダは作らない | 探しやすい。[モジュール設計](#モジュール設計) と同じく、10 個くらいなら平らで足りる。サブフォルダがないので、`__init__.py` がなくてもファイル名はぶつからない |
 | 2 つ以上のファイルで使う fixture（`db`・決まった時刻 `now`・テスト用のペッパー・ユーザー 2 人とノート・`client`）は `conftest.py` に置く。1 つのファイルでしか使わないものは、そのファイルに置く | `conftest.py` は pytest が自動で読むので import がいらない。何でも入れると長くなるので、共通のものだけにする |
 | テストの関数の名前は `test_<何をすると>_<どうなる>` を英語で書き、成功と失敗が対になるようにする（例: `test_create_accepts_today` と `test_create_rejects_tomorrow`） | 名前を見れば、何が壊れたかがわかる。ペアがそろっているかも名前で見つけやすい |
+| 設定のファイル（CD）のテストは `tests/test_deploy_config.py` にまとめる | 1 対 1 にする相手（`src/diary/` のファイル）がない |
 | `scripts/xxx.py` のテストも `tests/test_xxx.py` に並べる | pytest の `pythonpath` に `scripts` を足したので、`tests/` から import できる |
 
 | 選ばなかった案 | 選ばなかった理由 |
@@ -1885,6 +1889,36 @@ tests/
 
 - 本番が空のうちに、`--remote` で型・取り消し・アカウントを作るコマンドを試した（[データ型](#データ型)・[運用のコマンド](#運用のコマンドscripts)）。試しに入れた行は Time Travel で消し、本番は表だけがある空の状態に戻した
 
+### 本番の URL
+
+| 決めたこと | 理由 |
+|---|---|
+| 本番の URL は `https://diary.takulab.workers.dev`。`workers.dev` のサブドメイン（アカウントに 1 つ）を `takulab` に変えた（2026-12-12） | もとはメールアドレスの前半と同じだった。ブラウザは PWA・Cookie・HSTS をドメインごとに覚えるので、2 人が使いはじめる前なら、変えても困る人がいない |
+| `wrangler.jsonc` に `"workers_dev": true` と `"preview_urls": false` をはっきり書く | 書かないと、公開のたびに警告が出て CD のログが読みにくい。版の URL（下）は使わないので閉じる |
+| CSRF で比べる「本番のドメイン」は `diary.takulab.workers.dev`（[CSRF の守り方](#csrf-の守り方)） | |
+
+| 選ばなかった案 | 選ばなかった理由 |
+|---|---|
+| サブドメインを変えない | URL からメールアドレスの前半がわかる |
+| 自分のドメインを買う | 毎年お金がかかり、DNS の作業も増える。公開先を引っ越しても URL が変わらないのが良い所だが、引っ越す予定はない。引っ越すときに足せる（PWA のやり直しは 1 回だけ起きる） |
+
+版の URL（バージョン URL）: `preview_urls` が ON だと、公開のたびに `<版の ID の頭 8 文字>-diary.takulab.workers.dev` ができる。本番の D1 につながり、ログインなしでだれでも開ける（Cloudflare のドキュメント、2026-12-12）。古い版のコードのまま本番のデータに触れる入口が増えていくので閉じる。`preview_urls` を書かないと、今の設定がそのまま残る。
+
+#### 変えた結果（2026-12-12）
+
+| 試したこと | 結果 |
+|---|---|
+| Cloudflare の画面（Workers & Pages → Your subdomain の Change）で `takulab` に変える | 通った。画面に注意書きが出た（中身は控えていない） |
+| 変えた直後に `https://diary.takulab.workers.dev` を開く | TLS で断られた。3〜4 分で証明書（`takulab.workers.dev`）ができて開けるようになった |
+| 同じアカウントの別の Worker | URL の真ん中も `takulab` に変わった（サブドメインはアカウントに 1 つのため）。使っていないので困らない |
+| 初めて公開した直後に、版の URL（`477665e5-diary.takulab.workers.dev`）を開く | 200 で開けた（このときは `preview_urls` を書いていなかった） |
+
+まだ確かめていないこと:
+
+| # | 確かめること | いつ | だめだったら |
+|---|---|---|---|
+| 1 | `preview_urls: false` の版を公開したら、前の版の URL（`477665e5-…`）が開けなくなるか | Step 5 の PR をマージして CD が公開したあと | Cloudflare の画面で、Worker の設定から版の URL を切る |
+
 ### 秘密情報
 
 **秘密情報** は「漏れたら困るので、コードに書かない値」。家の鍵を玄関マット（GitHub）の下に置かないのと同じ。
@@ -1895,7 +1929,8 @@ tests/
 | Cloudflare の API トークン | CD（GitHub Actions）から公開・マイグレーションをする | GitHub の Environment `production` の Secrets（`CLOUDFLARE_API_TOKEN`。[CD](#cdciyml-の-deploy-ジョブ)） | 置かない（手元は `wrangler login` で入る） | 使わない |
 
 - D1 にはパスワードがない。Worker には設定のつなぎ先（binding）で渡される
-- アカウント ID（`CLOUDFLARE_ACCOUNT_ID`）は秘密ではないが CD で使う。Environment `production` の変数（Variables）に置く。トークンにどこまでの権限を持たせるかは [CD](#cdciyml-の-deploy-ジョブ) で決める
+- アカウント ID（`CLOUDFLARE_ACCOUNT_ID`）は秘密ではないが CD で使う。Environment `production` の変数（Variables）に置く。トークンの権限は [API トークンの権限](#api-トークンの権限)
+- トークンを手元で使うのは、権限を試すときだけ。Git Bash で `read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN` と打って値を貼る（画面にも bash の履歴にも残らない）。終わったらターミナルを閉じる。値はどこにも控えない（なくしたら作り直す）
 
 | 決めたこと | 理由 |
 |---|---|
@@ -2021,7 +2056,7 @@ tests/
 
 | # | 確かめること | いつ | だめだったら |
 |---|---|---|---|
-| 1 | `time-travel info` を CI から打てるか。API トークンの権限で足りるか（印の形は、手元から打って確かめた。下の「本番で試した結果」） | Step 5 で CD を作るとき | ログの時刻から戻す形にする |
+| 1 | `time-travel info` を CI から打ち、ログに印が残るか。API トークンの権限（D1 の編集）で足りることは、手元から確かめた（[CD](#cdciyml-の-deploy-ジョブ)） | Step 5 の PR をマージして CD が初めて動いたとき | ログの時刻から戻す形にする |
 
 #### 試した結果（手元の D1・wrangler 4.171.0、2026-12-07）
 
@@ -2046,14 +2081,14 @@ tests/
 | CI | PR ごと・main への push ごとに、pytest・ruff を GitHub Actions で実行する | Step 2 で作った |
 | 依存ライブラリの更新 | Dependabot が更新の PR を自動で作る | Step 2 で作った |
 | main の保護 | CI が緑の PR からしか main に入れない | Step 2 で設定した |
-| CD | main にマージしたら、`ci.yml` の `deploy` ジョブで自動で公開する | Step 5 で作る |
+| CD | main にマージしたら、`ci.yml` の `deploy` ジョブで自動で公開する | Step 5 で作った |
 
 ### CI（`.github/workflows/ci.yml`）
 
 | 項目 | 決めたこと | 理由 |
 |---|---|---|
 | 動くとき | PR のとき・main に push されたとき | PR で確かめ、マージ後の main も緑か確かめる（README のバッジは main の結果を出す） |
-| ジョブ | `check` 1 つ（`ubuntu-latest`・制限時間 10 分） | 公開先に近い Linux で動かす。ふだんは 10 秒ほどで終わる。`check` は main の保護で指定しているので、名前を変えるときは保護の設定も直す |
+| ジョブ | 検査は `check` 1 つ（`ubuntu-latest`・制限時間 10 分）。公開は `deploy`（[CD](#cdciyml-の-deploy-ジョブ)） | 公開先に近い Linux で動かす。ふだんは 10 秒ほどで終わる。`check` は main の保護で指定しているので、名前を変えるときは保護の設定も直す |
 | 手順 | checkout → setup-uv → `uv sync --locked` → `uv run ruff check .` → `uv run ruff format --check .` → `uv run pytest` | 手元のチェックと同じコマンド。速いものから先に実行し、途中で失敗したらそこで止まる |
 | Python のバージョン | 書かない（uv が `.python-version` を読む） | バージョンを書く場所を 1 か所にする |
 | `--locked` | `uv.lock` と `pyproject.toml` が食い違っていたら止める | `uv lock` の打ち忘れに PR で気づく。手元と CI で同じバージョンを使う |
@@ -2080,6 +2115,11 @@ tests/
 | 鍵の置き場所 | GitHub の Environment `production` を作り、API トークンはその Secrets、アカウント ID はその変数に置く。使えるのは main からだけにする。`deploy` ジョブに `environment: production` を書く | `check` ジョブ（PR からも動く）からトークンを読めないようにする。公開リポジトリなら無料 |
 | 同時に動かない | `deploy` ジョブに `concurrency`（グループは `deploy`、途中の公開は取り消さない） | マージが続いたとき、公開が 2 つ同時に走って順番が逆になるのを防ぐ。マイグレーションの途中で止めない |
 | Dependabot の PR | マージしたら、ほかの PR と同じく公開する | CI が緑のものだけが公開される |
+| 道具 | checkout・setup-uv（`check` と同じ）→ setup-node（Node 24）→ `uv sync --locked` → `npm ci` | 手元と同じ版の Node・wrangler で公開する。wrangler 4.171.1 は Node 22.12.0 以上が要る。`npm ci` がないと、`pywrangler` が呼ぶ `npx --yes wrangler` が、そのときの最新の wrangler を取ってくる見こみ |
+| コマンド | `npx wrangler d1 time-travel info diary` → `npx wrangler d1 migrations apply diary --remote` → `uv run pywrangler deploy` | 手元からトークンで打って通ったもの（下の「手元からトークンで試した結果」） |
+| 鍵の渡し方 | `env:`（`CLOUDFLARE_API_TOKEN` は `secrets.`、`CLOUDFLARE_ACCOUNT_ID` は `vars.`）は、wrangler を使う 3 つの手順にだけ書く | `npm ci` で入るほかの人のライブラリなどに、鍵を見せない |
+| npm のインストールスクリプト | 許さない（`package.json` に `allowScripts` を書かない） | npm 11.19 は、ライブラリが入れたあとに動かすプログラムを初めから止める。止められるのは esbuild・workerd の 2 つ。止めたままでも `pywrangler deploy --dry-run` と `pywrangler dev` は動いた。使わないものは動かさない |
+| テスト | `tests/test_deploy_config.py`（[何をテストするか](#何をテストするか)） | 公開は main にマージしないと動かず、PR では試せない。設定のまちがいは CI が緑のまま通ってしまう |
 
 | 選ばなかった案 | 選ばなかった理由 |
 |---|---|
@@ -2090,8 +2130,24 @@ tests/
 
 | # | 確かめること | いつ | だめだったら |
 |---|---|---|---|
-| 1 | CI（GitHub Actions）から `uv run pywrangler deploy` で Python の Worker を公開できるか | Step 5 の最初 | 公開の手順を見直す（手元から打つ形も考える） |
-| 2 | 公開して壊れていたとき、`wrangler rollback` で前の版に戻せるか | Step 5 | ダッシュボードから戻す。それもだめなら、前のコミットに戻す PR を出す |
+| 1 | CI（GitHub Actions）から `uv run pywrangler deploy` で Python の Worker を公開できるか。同じトークンで手元から公開できることは確かめた（下） | Step 5 の PR をマージして CD が初めて動いたとき | 公開の手順を見直す（手元から打つ形も考える） |
+| 2 | 公開して壊れていたとき、`wrangler rollback` で前の版に戻せるか | Step 5（CD で 2 つめの版ができたあと） | ダッシュボードから戻す。それもだめなら、前のコミットに戻す PR を出す |
+| 3 | npm のインストールスクリプトを止めたままで、送るところまで通るか（`--dry-run` は送る前に止まる） | 同上（CD の初回） | esbuild・workerd のスクリプトだけを許す（`npm install-scripts approve`） |
+| 4 | 公開のときの警告 2 つ（`workers_dev`・`preview_urls`）が出なくなったか | 同上（CD の初回） | `wrangler.jsonc` の書き方を見直す |
+
+#### 手元からトークンで試した結果（wrangler 4.171.1・workers-py 1.17.10、2026-12-12）
+
+権限が足りるかを、PR とマージをくり返さずに確かめるため、CD と同じトークン・同じコマンドを手元から打った。そのまま本番への初めての公開になった。
+
+| 試したこと | 結果 |
+|---|---|
+| `npx wrangler whoami` | トークンで動いた（ログインのときの権限の一覧ではなく、トークンの権限を見る画面の URL が出た） |
+| 1 回目 | トークンの値にカタカナ（「ア」）が混ざり、wrangler が「Authorization ヘッダーに使えない文字がある」と断った。貼るときに日本語入力が ON だった見こみ。値を作り直し、日本語入力を OFF にして貼り直した |
+| `npx wrangler d1 time-travel info diary` | 印（`00000006-00000000-0000513f-…` の形）と、戻すコマンドが出た |
+| `npx wrangler d1 migrations list diary --remote`・`apply … --remote` | どちらも `No migrations to apply!` |
+| `uv run pywrangler deploy` | 公開できた。送ったのは `src/diary/` の 5 ファイル＋ライブラリで約 10 MB（gzip で約 2.5 MB）。起動時間（Worker Startup Time）は 1,776 ミリ秒 |
+| 本番を開く | `https://` で 200。`src/diary/` の import も含めて動いた。セキュリティヘッダーは HSTS を含めて 4 つ。`http://` でも 200 で開ける（Step 3 と同じ。[CSRF の守り方](#csrf-の守り方) のまだ確かめていないこと） |
+| 公開のときの警告 | `workers_dev` と `preview_urls` を書いていないので、両方とも ON にした、と出た → [本番の URL](#本番の-url) で書くことにした |
 
 #### API トークンの権限
 
@@ -2100,7 +2156,9 @@ API トークンは「CD が Cloudflare を操作するための合鍵」。ど�
 | 決めたこと | 理由 |
 |---|---|
 | 自分で権限を選ぶ（カスタムトークン）。このアカウントだけで、Workers の公開と D1 の書きかえだけを許す | 漏れたときの被害を小さくする。ひな形の「Edit Cloudflare Workers」には、このアプリで使わない部屋（KV・R2・ドメインの設定など）の鍵まで入っている見こみ |
-| 権限の正確な名前と数は、Step 5 でいちばん少ない権限から試し、エラーが出たら 1 つずつ足す。足したものはこの節に書く | まだ試していない |
+| アカウント API トークン（アカウントの管理 → アカウント API トークン）で作る。名前は `diary-cd` | 人にひもづかない、しくみ用の鍵。届くのはこのアカウントの中だけ。ユーザーのトークン（マイ プロフィール → API トークン）は、人の鍵束から 1 本貸す形 |
+| 権限は 2 つ。`Workers Scripts`・`Edit`（対象は「指定された Workers」で `diary` だけ）と、`D1`・`Edit`（対象はアカウント全体。D1 は 1 つずつ選べなかった） | いちばん少ない 2 つから試し、手元から印・マイグレーション・公開が全部通った（[CD](#cdciyml-の-deploy-ジョブ)）。ユーザーの権限・`Account Settings` は要らなかった。Worker を `diary` にしぼったので、同じアカウントの別の Worker はこのトークンではさわれない |
+| 2 つの権限は、ポリシーを分けて作る | 対象（どこに効くか）はポリシーに 1 つ。同じポリシーで「指定された Workers」にすると、D1 にも同じ対象がかかる見こみ |
 | 期限は付けない | 期限が切れると、ある日とつぜん公開が止まり、原因を探すことになる。権限をしぼることと、漏れたときの手順（[運用手順](#運用手順)）で守る |
 | IP アドレスで使える場所をしぼらない | GitHub Actions のサーバーの IP は毎回変わる |
 
@@ -2127,7 +2185,8 @@ API トークンは「CD が Cloudflare を操作するための合鍵」。ど�
 - Dependabot の PR でも CI が動く。緑なら中身を見てマージ、赤なら何が変わったかを確かめる
 - 自動ではマージしない
 - PR が多くなってきたら、`groups` でまとめることを考える
-- Dependabot が `uv.lock` を上げても、Workers に送る版を決める `pylock.toml`（[ディレクトリ構成](#ディレクトリ構成)）は上がらない見こみ（まだ確かめていない）。`pywrangler` は `pylock.toml` の版を守るので、手元・CI と本番で版がずれうる。どうそろえるかは Step 5（CD）で決める
+- Dependabot が `uv.lock` を上げても、Workers に送る版を決める `pylock.toml`（[ディレクトリ構成](#ディレクトリ構成)）は上がらない。`pywrangler` は `pylock.toml` の版を守るので、テストと本番で版がずれる。2026-12-13 に見比べたら `markupsafe` が本番 3.0.3・テスト 3.0.4 でずれていた（ほかの 14 個は同じ）
+- そろえ方は Step 5 では決めず、別の Issue にした（Issue #24。彼女に触ってもらう前までに決める）。調べたこと: `pywrangler sync --upgrade` は `pylock.toml` をそのときの最新に上げるもので、`uv.lock` に合わせるものではない。`uv export --format pylock.toml` で `uv.lock` から作れるが、Workers（Pyodide）用にそのまま使ってよいかはわからない
 
 ### README のバッジ
 
@@ -2200,4 +2259,3 @@ API トークンは「CD が Cloudflare を操作するための合鍵」。ど�
 | 項目 | 候補・メモ |
 |---|---|
 | 写真の置き場所（あとで作る機能） | D1 に入れると 500 MB（有料でも 10 GB）がすぐにいっぱいになる。ファイル置き場（Cloudflare の R2 など）に置き、D1 には「どの写真か」だけを保存する形にする。写真を作るときに決める |
-| 本番の URL（サブドメイン） | 今の URL の真ん中（サブドメイン）がメールアドレスの前半と同じ（[試してわかった、設計で気をつけること](#試してわかった設計で気をつけること)）。変えるかどうかを Step 5 で公開するときに決める。CSRF で比べる「本番のドメイン」もこれで決まる（[CSRF の守り方](#csrf-の守り方)） |
