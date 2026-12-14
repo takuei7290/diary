@@ -1,0 +1,245 @@
+"""auth.py: ログインのルール。"""
+
+from datetime import datetime, timedelta
+
+import pytest
+
+from diary import passwords
+from diary.auth import (
+    DUMMY_HASH,
+    LOCK_DURATION,
+    MAX_FAILED_LOGINS,
+    authenticate,
+)
+from diary.clock import JST, to_text
+from diary.db import find_user_by_login_name
+from diary.errors import LoginFailedError
+
+PEPPER = "test-pepper"
+NOW = datetime(2026, 12, 14, 9, 0, tzinfo=JST)
+PASSWORD = "Password1"
+DUMMY_SALT = bytes(passwords.SALT_BYTES)
+ADD_USER = (
+    "INSERT INTO users (login_name, display_name, password_hash, locked_until)"
+    " VALUES (?, ?, ?, ?)"
+)
+
+
+async def add_user(db, login_name="hanako", locked_until=NOW - timedelta(days=1)):
+    """本物のハッシュ（パスワードは PASSWORD）で、ユーザーを 1 人作る。"""
+    password_hash = await passwords.hash_password(PASSWORD, PEPPER, passwords.pbkdf2)
+    result = await db.run(
+        ADD_USER, (login_name, "花子", password_hash, to_text(locked_until))
+    )
+    return result["last_row_id"]
+
+
+async def fail_login(db, times, now=NOW):
+    """まちがったパスワードで times 回ログインする。"""
+    for _ in range(times):
+        with pytest.raises(LoginFailedError):
+            await authenticate(db, "hanako", "Wrong1234", PEPPER, passwords.pbkdf2, now)
+
+
+class SpyPbkdf2:
+    """手元版の PBKDF2 を呼びつつ、何回・どのソルトと回数で呼ばれたかを覚えておく。"""
+
+    def __init__(self):
+        self.calls = []
+
+    async def __call__(self, password, salt, iterations):
+        self.calls.append((salt, iterations))
+        return await passwords.pbkdf2(password, salt, iterations)
+
+
+async def test_dummy_hash_has_the_same_cost_as_real_hashes():
+    iterations, salt, digest = passwords.parse_hash(DUMMY_HASH)
+
+    assert iterations == passwords.ITERATIONS
+    assert len(salt) == passwords.SALT_BYTES
+    assert len(digest) == passwords.DIGEST_BYTES
+
+
+async def test_authenticate_fails_when_user_is_missing(db):
+    with pytest.raises(LoginFailedError):
+        await authenticate(db, "nobody", "Password1", PEPPER, passwords.pbkdf2, NOW)
+
+
+async def test_authenticate_computes_dummy_hash_once_when_user_is_missing(db):
+    # 時間をそろえるため、いない人でも本物と同じ回数の計算を 1 回する
+    spy = SpyPbkdf2()
+
+    with pytest.raises(LoginFailedError):
+        await authenticate(db, "nobody", "Password1", PEPPER, spy, NOW)
+
+    assert spy.calls == [(bytes(passwords.SALT_BYTES), passwords.ITERATIONS)]
+
+
+async def test_authenticate_fails_while_locked_even_with_right_password(db):
+    await add_user(db, locked_until=NOW + timedelta(minutes=5))
+
+    with pytest.raises(LoginFailedError):
+        await authenticate(db, "hanako", PASSWORD, PEPPER, passwords.pbkdf2, NOW)
+
+
+async def test_authenticate_computes_only_dummy_hash_while_locked(db):
+    # 待たせ中は本物のパスワードを確かめない（合っても通さないので）。時間だけそろえる
+    await add_user(db, locked_until=NOW + timedelta(minutes=5))
+    spy = SpyPbkdf2()
+
+    with pytest.raises(LoginFailedError):
+        await authenticate(db, "hanako", PASSWORD, PEPPER, spy, NOW)
+
+    assert spy.calls == [(DUMMY_SALT, passwords.ITERATIONS)]
+
+
+async def test_authenticate_is_locked_one_second_before_locked_until(db):
+    await add_user(db, locked_until=NOW + timedelta(seconds=1))
+    spy = SpyPbkdf2()
+
+    with pytest.raises(LoginFailedError):
+        await authenticate(db, "hanako", PASSWORD, PEPPER, spy, NOW)
+
+    assert spy.calls == [(DUMMY_SALT, passwords.ITERATIONS)]
+
+
+async def test_authenticate_is_not_locked_at_locked_until(db):
+    # 「今より後」なら待たせる。ちょうど同じなら、もう待たせない
+    user_id = await add_user(db, locked_until=NOW)
+
+    user = await authenticate(db, "hanako", PASSWORD, PEPPER, passwords.pbkdf2, NOW)
+
+    assert user["id"] == user_id
+
+
+async def test_authenticate_fails_with_wrong_password(db):
+    await add_user(db)
+
+    with pytest.raises(LoginFailedError):
+        await authenticate(db, "hanako", "Wrong1234", PEPPER, passwords.pbkdf2, NOW)
+
+
+async def test_authenticate_counts_up_failures_with_wrong_password(db):
+    locked_until = NOW - timedelta(days=1)
+    await add_user(db, locked_until=locked_until)
+
+    for _ in range(2):
+        with pytest.raises(LoginFailedError):
+            await authenticate(db, "hanako", "Wrong1234", PEPPER, passwords.pbkdf2, NOW)
+
+    user = await find_user_by_login_name(db, "hanako")
+    assert user["failed_login_count"] == 2
+    assert user["locked_until"] == to_text(locked_until)
+
+
+async def test_authenticate_checks_real_hash_with_wrong_password(db):
+    # 本物のハッシュ（その人のソルト）で確かめているか
+    await add_user(db)
+    user = await find_user_by_login_name(db, "hanako")
+    _, salt, _ = passwords.parse_hash(user["password_hash"])
+    spy = SpyPbkdf2()
+
+    with pytest.raises(LoginFailedError):
+        await authenticate(db, "hanako", "Wrong1234", PEPPER, spy, NOW)
+
+    assert spy.calls == [(salt, passwords.ITERATIONS)]
+
+
+async def test_authenticate_does_not_lock_before_max_failures(db):
+    locked_until = NOW - timedelta(days=1)
+    await add_user(db, locked_until=locked_until)
+
+    await fail_login(db, MAX_FAILED_LOGINS - 1)
+
+    user = await find_user_by_login_name(db, "hanako")
+    assert user["failed_login_count"] == MAX_FAILED_LOGINS - 1
+    assert user["locked_until"] == to_text(locked_until)
+
+
+async def test_authenticate_locks_and_resets_count_at_max_failures(db):
+    await add_user(db)
+
+    await fail_login(db, MAX_FAILED_LOGINS)
+
+    user = await find_user_by_login_name(db, "hanako")
+    assert user["failed_login_count"] == 0
+    assert user["locked_until"] == to_text(NOW + LOCK_DURATION)
+
+
+async def test_authenticate_rejects_right_password_right_after_lock(db):
+    await add_user(db)
+    await fail_login(db, MAX_FAILED_LOGINS)
+
+    with pytest.raises(LoginFailedError):
+        await authenticate(db, "hanako", PASSWORD, PEPPER, passwords.pbkdf2, NOW)
+
+
+async def test_authenticate_does_not_lock_again_after_one_miss_when_lock_ends(db):
+    # 15 分たったあと 1 回まちがえても、すぐにはまた待たせない
+    await add_user(db)
+    await fail_login(db, MAX_FAILED_LOGINS)
+    after_lock = NOW + LOCK_DURATION
+
+    await fail_login(db, 1, now=after_lock)
+
+    user = await find_user_by_login_name(db, "hanako")
+    assert user["failed_login_count"] == 1
+    assert user["locked_until"] == to_text(after_lock)
+
+
+async def test_authenticate_returns_user_with_right_password(db):
+    user_id = await add_user(db)
+
+    user = await authenticate(db, "hanako", PASSWORD, PEPPER, passwords.pbkdf2, NOW)
+
+    assert user["id"] == user_id
+    assert user["display_name"] == "花子"
+
+
+async def test_authenticate_accepts_login_name_in_capitals(db):
+    # iPhone で先頭が大文字になっても通す。アカウントは小文字でしか作れない
+    user_id = await add_user(db)
+
+    user = await authenticate(db, "Hanako", PASSWORD, PEPPER, passwords.pbkdf2, NOW)
+
+    assert user["id"] == user_id
+
+
+async def test_authenticate_resets_failures_with_right_password(db):
+    locked_until = NOW - timedelta(days=1)
+    await add_user(db, locked_until=locked_until)
+    await fail_login(db, MAX_FAILED_LOGINS - 1)
+
+    await authenticate(db, "hanako", PASSWORD, PEPPER, passwords.pbkdf2, NOW)
+
+    user = await find_user_by_login_name(db, "hanako")
+    assert user["failed_login_count"] == 0
+    assert user["locked_until"] == to_text(locked_until)
+
+
+async def test_authenticate_does_not_write_when_failures_are_zero(db):
+    # ほとんどのログインは 1 回で合う。0 を 0 に書きなおして D1 への書きこみを増やさない
+    await add_user(db)
+    written = []
+    original_run = db.run
+
+    async def recording_run(sql, params=()):
+        written.append(sql)
+        return await original_run(sql, params)
+
+    db.run = recording_run
+
+    await authenticate(db, "hanako", PASSWORD, PEPPER, passwords.pbkdf2, NOW)
+
+    assert written == []
+
+
+async def test_authenticate_accepts_right_password_when_lock_ends(db):
+    user_id = await add_user(db)
+    await fail_login(db, MAX_FAILED_LOGINS)
+
+    user = await authenticate(
+        db, "hanako", PASSWORD, PEPPER, passwords.pbkdf2, NOW + LOCK_DURATION
+    )
+
+    assert user["id"] == user_id

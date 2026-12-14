@@ -1,0 +1,44 @@
+"""ルールの段: ログインのルール（パスワードの確かめ・総当たり対策・ログインの印）"""
+
+from datetime import datetime, timedelta
+
+from diary import passwords
+from diary.clock import to_text
+from diary.db import find_user_by_login_name, update_login_failures
+from diary.errors import LoginFailedError
+
+MAX_FAILED_LOGINS = 5
+LOCK_DURATION = timedelta(minutes=15)
+SESSION_LIFETIME = timedelta(days=30)
+EXTEND_INTERVAL = timedelta(days=1)
+
+
+# ユーザーがいない・待たせ中のときにも同じだけ計算して、返事までの時間 をそろえるためのにせのハッシュ
+DUMMY_HASH = passwords.format_hash(
+    passwords.ITERATIONS, bytes(passwords.SALT_BYTES), bytes(passwords.DIGEST_BYTES)
+)
+
+
+async def authenticate(db, login_name, password, pepper, pbkdf2_func, now):
+    """ログイン名とパスワードを確かめる。合えば ユーザーの行（dict） を返し、だめなら LoginFailedError を投げる"""
+    user = await find_user_by_login_name(db, login_name.lower())
+    if user is None:
+        await passwords.verify_password(password, DUMMY_HASH, pepper, pbkdf2_func)
+        raise LoginFailedError
+    if datetime.fromisoformat(user["locked_until"]) > now:
+        await passwords.verify_password(password, DUMMY_HASH, pepper, pbkdf2_func)
+        raise LoginFailedError
+    if not await passwords.verify_password(
+        password, user["password_hash"], pepper, pbkdf2_func
+    ):
+        failed_count = user["failed_login_count"] + 1
+        if failed_count >= MAX_FAILED_LOGINS:
+            await update_login_failures(db, user["id"], 0, to_text(now + LOCK_DURATION))
+        else:
+            await update_login_failures(
+                db, user["id"], failed_count, user["locked_until"]
+            )
+        raise LoginFailedError
+    if user["failed_login_count"] > 0:
+        await update_login_failures(db, user["id"], 0, user["locked_until"])
+    return user
