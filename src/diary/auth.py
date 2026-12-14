@@ -1,5 +1,6 @@
 """ルールの段: ログインのルール（パスワードの確かめ・総当たり対策・ログインの印）"""
 
+import hashlib
 from datetime import datetime, timedelta
 
 from diary import passwords
@@ -17,6 +18,11 @@ EXTEND_INTERVAL = timedelta(days=1)
 DUMMY_HASH = passwords.format_hash(
     passwords.ITERATIONS, bytes(passwords.SALT_BYTES), bytes(passwords.DIGEST_BYTES)
 )
+
+
+def hash_token(token):
+    """ログインの印を SHA-256 でハッシュにして、16 進数 64 文字で返す"""
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
 async def authenticate(db, login_name, password, pepper, pbkdf2_func, now):

@@ -10,6 +10,7 @@ from diary.auth import (
     LOCK_DURATION,
     MAX_FAILED_LOGINS,
     authenticate,
+    hash_token,
 )
 from diary.clock import JST, to_text
 from diary.db import find_user_by_login_name
@@ -243,3 +244,20 @@ async def test_authenticate_accepts_right_password_when_lock_ends(db):
     )
 
     assert user["id"] == user_id
+
+
+def test_hash_token_matches_known_sha256():
+    # SHA-256 の決まった答え（"abc" のテストベクトル）
+    assert (
+        hash_token("abc")
+        == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    )
+
+
+def test_hash_token_gives_same_hash_for_same_token():
+    # 書くときと探すときで同じハッシュにならないと、ログインした直後に切れる
+    assert hash_token("same-token") == hash_token("same-token")
+
+
+def test_hash_token_gives_different_hash_for_different_token():
+    assert hash_token("token-a") != hash_token("token-b")
