@@ -8,12 +8,14 @@ import pytest
 from diary import passwords
 from diary.auth import (
     DUMMY_HASH,
+    EXTEND_INTERVAL,
     LOCK_DURATION,
     MAX_FAILED_LOGINS,
     SESSION_LIFETIME,
     authenticate,
     check_session,
     create_session,
+    extend_session_if_due,
     hash_token,
 )
 from diary.clock import JST, to_text
@@ -382,3 +384,77 @@ async def test_check_session_rejects_at_expiry(db):
 
     with pytest.raises(NotLoggedInError):
         await check_session(db, token, NOW + SESSION_LIFETIME)
+
+
+async def login_and_check(db, checked_at):
+    """NOW にログインして、checked_at に画面を開いたところ。札と台帳の行を返す。"""
+    user_id = await add_user(db)
+    token = await create_session(db, user_id, NOW)
+    session = await check_session(db, token, checked_at)
+    return token, session
+
+
+async def test_extend_session_if_due_waits_until_one_day_passes(db):
+    checked_at = NOW + EXTEND_INTERVAL - timedelta(seconds=1)
+    token, session = await login_and_check(db, checked_at)
+
+    extended = await extend_session_if_due(db, token, session, checked_at)
+
+    assert extended is False
+    assert (await check_session(db, token, checked_at))["expires_at"] == to_text(
+        NOW + SESSION_LIFETIME
+    )
+
+
+async def test_extend_session_if_due_extends_when_one_day_passes(db):
+    checked_at = NOW + EXTEND_INTERVAL
+    token, session = await login_and_check(db, checked_at)
+
+    extended = await extend_session_if_due(db, token, session, checked_at)
+
+    assert extended is True
+    assert (await check_session(db, token, checked_at))["expires_at"] == to_text(
+        checked_at + SESSION_LIFETIME
+    )
+
+
+async def test_extend_session_if_due_counts_from_now_not_old_expiry(db):
+    # 6 日ぶりに開いたら、期限は「今から 30 日後」（前の期限 + 30 日ではない）
+    checked_at = NOW + timedelta(days=6, hours=1)
+    token, session = await login_and_check(db, checked_at)
+
+    await extend_session_if_due(db, token, session, checked_at)
+
+    assert (await check_session(db, token, checked_at))["expires_at"] == to_text(
+        checked_at + SESSION_LIFETIME
+    )
+
+
+async def test_extend_session_if_due_keeps_login_beyond_first_expiry(db):
+    # 毎日使っていれば、最初の期限（30 日後）をこえてもログインしたまま
+    user_id = await add_user(db)
+    token = await create_session(db, user_id, NOW)
+
+    for day in range(1, 40):
+        today = NOW + timedelta(days=day)
+        session = await check_session(db, token, today)
+        await extend_session_if_due(db, token, session, today)
+
+    assert (await check_session(db, token, NOW + timedelta(days=40)))[
+        "user_id"
+    ] == user_id
+
+
+async def test_extend_session_if_due_extends_only_that_token(db):
+    # PC で開いて延ばしても、iPhone の札の期限は変わらない
+    user_id = await add_user(db)
+    pc = await create_session(db, user_id, NOW)
+    iphone = await create_session(db, user_id, NOW)
+    checked_at = NOW + EXTEND_INTERVAL
+    session = await check_session(db, pc, checked_at)
+
+    await extend_session_if_due(db, pc, session, checked_at)
+
+    assert (await check_session(db, iphone, checked_at))["expires_at"] == to_text(
+        NOW + SESSION_LIFETIME
+    )

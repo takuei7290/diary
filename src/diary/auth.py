@@ -9,6 +9,7 @@ from diary.clock import to_text
 from diary.db import (
     add_session,
     delete_expired_sessions,
+    extend_session,
     find_session,
     find_user_by_login_name,
     update_login_failures,
@@ -81,3 +82,12 @@ async def check_session(db, token, now):
     if datetime.fromisoformat(session["expires_at"]) <= now:
         raise NotLoggedInError
     return session
+
+
+async def extend_session_if_due(db, token, session, now):
+    """前に延ばしてから 1 日たっていたら、期限を今から 30 日後に延ばす。延ばしたら True"""
+    expires_at = datetime.fromisoformat(session["expires_at"])
+    if now + SESSION_LIFETIME - expires_at < EXTEND_INTERVAL:
+        return False
+    await extend_session(db, hash_token(token), to_text(now + SESSION_LIFETIME))
+    return True
