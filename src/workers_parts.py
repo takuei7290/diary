@@ -1,7 +1,11 @@
 """Workers でしか動かない部品（Web Crypto の PBKDF2・D1 の変換プラグ）。entry.py が app.state に入れる"""
 
+from contextlib import contextmanager
+
 from js import Object, crypto
-from pyodide.ffi import to_js
+from pyodide.ffi import JsException, to_js
+
+from diary.errors import DuplicateError
 
 
 async def pbkdf2(password, salt, iterations):
@@ -20,6 +24,17 @@ async def pbkdf2(password, salt, iterations):
     )
     bits = await crypto.subtle.deriveBits(params, key, 256)
     return bytes(bits.to_py())
+
+
+@contextmanager
+def _duplicate_as_error():
+    """UNIQUE に引っかかったときだけ DuplicateError に直す。CHECK・外部キーなどはそのまま。"""
+    try:
+        yield
+    except JsException as error:
+        if "UNIQUE constraint failed" in str(error):
+            raise DuplicateError(str(error)) from error
+        raise
 
 
 class D1DB:
@@ -42,3 +57,19 @@ class D1DB:
         """全部の行を dict のリストで返す。なければ空のリスト。"""
         result = await self._statement(sql, params).all()
         return [dict(row) for row in result.results]
+
+    async def run(self, sql, params=()):
+        """書きこむ。保存した行の番号と、変わった行の数を返す（SqliteDB と同じキー）。"""
+        with _duplicate_as_error():
+            result = await self._statement(sql, params).run()
+        return {
+            "last_row_id": result.meta.last_row_id,
+            "changes": result.meta.changes,
+        }
+
+    async def batch(self, statements):
+        """[(sql, 値), ...] をまとめて書く。1 つでも失敗したら全部なかったことにする。"""
+        with _duplicate_as_error():
+            await self._d1.batch(
+                [self._statement(sql, params) for sql, params in statements]
+            )
