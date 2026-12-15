@@ -11,6 +11,7 @@
 - [ミドルウェア](#ミドルウェア)
 - [セキュリティヘッダー](#セキュリティヘッダー)
 - [パスワードの保存（ハッシュ・ソルト・ペッパー）](#パスワードの保存ハッシュソルトペッパー)
+- [Web Crypto（ブラウザ・Workers の暗号の道具箱）](#web-cryptoブラウザworkers-の暗号の道具箱)
 - [Cloudflare Workers の URL の形](#cloudflare-workers-の-url-の形)
 - [Cloudflare の API トークン（アカウントのものとユーザーのもの）](#cloudflare-の-api-トークンアカウントのものとユーザーのもの)
 
@@ -296,6 +297,12 @@ referrer-policy: same-origin
 - ソルトは秘密ではない（ハッシュの横にそのまま保存する）。ペッパーは秘密（データベースにもコードにも置かない）
 - 同じパスワードでも、ソルトがちがうので、作るたびにちがう形になる
 
+PBKDF2 そのもの:
+
+- パスワード＋ソルトに SHA-256 を何万回もくり返しかけて、32 バイトを作る計算（このアプリは 100,000 回、1 回約 0.07 秒）
+- 本人は 1 回だけなので遅さは気にならない。盗んだ人は何億回も試すので、1 回ずつ遅いと時間がかかりすぎて試せなくなる
+- 同じ計算を、手元は `hashlib.pbkdf2_hmac`（`passwords.pbkdf2`）、Workers は Web Crypto（`workers_parts.pbkdf2`）でする。Workers の `hashlib` には `pbkdf2_hmac` がないため。2 つが同じ値を返さないと、コマンドで作ったアカウントで本番だけログインできなくなる
+
 **例**
 
 ```python
@@ -304,6 +311,35 @@ stored = await hash_password("Hanako2026", pepper, pbkdf2)
 
 await verify_password("Hanako2026", stored, pepper, pbkdf2)  # True
 await verify_password("hanako2026", stored, pepper, pbkdf2)  # False
+```
+
+## Web Crypto（ブラウザ・Workers の暗号の道具箱）
+
+**結論**: ブラウザや Cloudflare Workers に最初から入っている暗号の道具（Web Crypto API）。JavaScript の `crypto.subtle` から使う。Workers の Python には `hashlib.pbkdf2_hmac` がないので、PBKDF2 だけはこれを借りる。
+
+**理由**
+
+- Workers の Python はブラウザ用の Python（Pyodide）の上で動いていて、`hashlib` の一部が入っていない
+- 暗号の計算は自分で書かず、決まった道具を使うほうが安全で速い。決まり（W3C）があるので、どこでも同じ結果になる
+
+| | Python | Web Crypto |
+|---|---|---|
+| ハッシュ | `hashlib.sha256` | `crypto.subtle.digest("SHA-256", ...)` |
+| PBKDF2 | `hashlib.pbkdf2_hmac` | `crypto.subtle.importKey` ＋ `deriveBits` |
+| 乱数 | `secrets` | `crypto.getRandomValues` |
+| 呼び方 | ふつうに呼ぶ | `await` で待つ |
+
+- Python から呼ぶときは通訳がいる: `to_js(...)` で Python → JavaScript、`.to_py()` で JavaScript → Python
+- 辞書を渡すときは `to_js(辞書, dict_converter=Object.fromEntries)`。付けないと JavaScript の `Map` になり、Web Crypto が読めない
+
+**例**（`src/workers_parts.py`。Workers の中でだけ動く）
+
+```python
+key = await crypto.subtle.importKey(
+    "raw", to_js(password), "PBKDF2", False, to_js(["deriveBits"])
+)
+bits = await crypto.subtle.deriveBits(params, key, 256)  # 256 ビット = 32 バイト
+digest = bytes(bits.to_py())
 ```
 
 ## Cloudflare Workers の URL の形
