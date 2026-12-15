@@ -9,6 +9,7 @@ from diary.clock import to_text
 from diary.db import (
     add_session,
     delete_expired_sessions,
+    delete_session,
     extend_session,
     find_session,
     find_user_by_login_name,
@@ -91,3 +92,10 @@ async def extend_session_if_due(db, token, session, now):
         return False
     await extend_session(db, hash_token(token), to_text(now + SESSION_LIFETIME))
     return True
+
+
+async def logout(db, token):
+    """ログインの印の控えを台帳から消す。札がない・台帳にないときは何もしない"""
+    if not token:
+        return
+    await delete_session(db, hash_token(token))

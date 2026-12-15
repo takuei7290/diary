@@ -17,6 +17,7 @@ from diary.auth import (
     create_session,
     extend_session_if_due,
     hash_token,
+    logout,
 )
 from diary.clock import JST, to_text
 from diary.db import add_session, find_user_by_login_name
@@ -458,3 +459,37 @@ async def test_extend_session_if_due_extends_only_that_token(db):
     assert (await check_session(db, iphone, checked_at))["expires_at"] == to_text(
         NOW + SESSION_LIFETIME
     )
+
+
+async def test_logout_makes_token_unusable(db):
+    user_id = await add_user(db)
+    token = await create_session(db, user_id, NOW)
+
+    await logout(db, token)
+
+    with pytest.raises(NotLoggedInError):
+        await check_session(db, token, NOW)
+
+
+async def test_logout_keeps_other_tokens(db):
+    # PC でログアウトしても、iPhone はログインしたまま
+    user_id = await add_user(db)
+    pc = await create_session(db, user_id, NOW)
+    iphone = await create_session(db, user_id, NOW)
+
+    await logout(db, pc)
+
+    assert (await check_session(db, iphone, NOW))["user_id"] == user_id
+
+
+@pytest.mark.parametrize(
+    "token", [None, "", "made-up-token"], ids=["no-cookie", "empty", "unknown"]
+)
+async def test_logout_does_nothing_without_valid_token(db, token):
+    # もうログアウトしている人がもう一度押しても、エラーにしない
+    user_id = await add_user(db)
+    kept = await create_session(db, user_id, NOW)
+
+    await logout(db, token)
+
+    assert (await check_session(db, kept, NOW))["user_id"] == user_id
