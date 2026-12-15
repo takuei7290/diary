@@ -1,11 +1,17 @@
 """ルールの段: ログインのルール（パスワードの確かめ・総当たり対策・ログインの印）"""
 
 import hashlib
+import secrets
 from datetime import datetime, timedelta
 
 from diary import passwords
 from diary.clock import to_text
-from diary.db import find_user_by_login_name, update_login_failures
+from diary.db import (
+    add_session,
+    delete_expired_sessions,
+    find_user_by_login_name,
+    update_login_failures,
+)
 from diary.errors import LoginFailedError
 
 MAX_FAILED_LOGINS = 5
@@ -48,3 +54,17 @@ async def authenticate(db, login_name, password, pepper, pbkdf2_func, now):
     if user["failed_login_count"] > 0:
         await update_login_failures(db, user["id"], 0, user["locked_until"])
     return user
+
+
+async def create_session(db, user_id, now):
+    """ログインの印を作って台帳に書き、印そのものを返す（台帳にはハッシュだけ）"""
+    await delete_expired_sessions(db, to_text(now))
+    token = secrets.token_urlsafe(32)
+    await add_session(
+        db,
+        hash_token(token),
+        user_id,
+        to_text(now),
+        to_text(now + SESSION_LIFETIME),
+    )
+    return token

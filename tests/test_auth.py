@@ -1,5 +1,6 @@
 """auth.py: ログインのルール。"""
 
+import re
 from datetime import datetime, timedelta
 
 import pytest
@@ -9,11 +10,13 @@ from diary.auth import (
     DUMMY_HASH,
     LOCK_DURATION,
     MAX_FAILED_LOGINS,
+    SESSION_LIFETIME,
     authenticate,
+    create_session,
     hash_token,
 )
 from diary.clock import JST, to_text
-from diary.db import find_user_by_login_name
+from diary.db import add_session, find_user_by_login_name
 from diary.errors import LoginFailedError
 
 PEPPER = "test-pepper"
@@ -261,3 +264,66 @@ def test_hash_token_gives_same_hash_for_same_token():
 
 def test_hash_token_gives_different_hash_for_different_token():
     assert hash_token("token-a") != hash_token("token-b")
+
+
+async def all_sessions(db):
+    return await db.all("SELECT * FROM sessions ORDER BY created_at, token_hash")
+
+
+async def test_create_session_stores_hash_and_returns_token(db):
+    user_id = await add_user(db)
+
+    token = await create_session(db, user_id, NOW)
+
+    assert await all_sessions(db) == [
+        {
+            "token_hash": hash_token(token),
+            "user_id": user_id,
+            "created_at": to_text(NOW),
+            "expires_at": to_text(NOW + SESSION_LIFETIME),
+        }
+    ]
+
+
+async def test_create_session_does_not_store_raw_token(db):
+    # 台帳を見られても、その札でログインされないように
+    user_id = await add_user(db)
+
+    token = await create_session(db, user_id, NOW)
+
+    assert all(row["token_hash"] != token for row in await all_sessions(db))
+
+
+async def test_create_session_token_is_long_and_cookie_safe(db):
+    # 32 バイトの乱数を、Cookie にそのまま入れられる文字（英数字と - _）にしたもの
+    user_id = await add_user(db)
+
+    token = await create_session(db, user_id, NOW)
+
+    assert re.fullmatch(r"[A-Za-z0-9_-]{43}", token)
+
+
+async def test_create_session_makes_new_token_every_time(db):
+    # PC と iPhone でログインしたら、別々の札になる
+    user_id = await add_user(db)
+
+    first = await create_session(db, user_id, NOW)
+    second = await create_session(db, user_id, NOW)
+
+    assert first != second
+    assert len(await all_sessions(db)) == 2
+
+
+async def test_create_session_removes_expired_sessions_first(db):
+    hanako_id = await add_user(db, "hanako")
+    taro_id = await add_user(db, "taro")
+    long_ago = to_text(NOW - SESSION_LIFETIME)
+    await add_session(db, "a" * 64, taro_id, long_ago, to_text(NOW))
+    await add_session(db, "b" * 64, taro_id, long_ago, to_text(NOW + timedelta(days=1)))
+
+    token = await create_session(db, hanako_id, NOW)
+
+    assert [row["token_hash"] for row in await all_sessions(db)] == [
+        "b" * 64,
+        hash_token(token),
+    ]
