@@ -20,3 +20,25 @@ async def pbkdf2(password, salt, iterations):
     )
     bits = await crypto.subtle.deriveBits(params, key, 256)
     return bytes(bits.to_py())
+
+
+class D1DB:
+    """D1 を、アプリが使う窓口（all・first・run・batch）の形で包む。テスト用は tests/sqlite_db.py"""
+
+    def __init__(self, d1):
+        self._d1 = d1
+
+    def _statement(self, sql, params):
+        return self._d1.prepare(sql).bind(*params)
+
+    async def first(self, sql, params=()):
+        """最初の 1 行を dict で返す。なければ None。"""
+        row = await self._statement(sql, params).first()
+        if row is None:
+            return None
+        return dict(row)
+
+    async def all(self, sql, params=()):
+        """全部の行を dict のリストで返す。なければ空のリスト。"""
+        result = await self._statement(sql, params).all()
+        return [dict(row) for row in result.results]
