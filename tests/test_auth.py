@@ -12,12 +12,13 @@ from diary.auth import (
     MAX_FAILED_LOGINS,
     SESSION_LIFETIME,
     authenticate,
+    check_session,
     create_session,
     hash_token,
 )
 from diary.clock import JST, to_text
 from diary.db import add_session, find_user_by_login_name
-from diary.errors import LoginFailedError
+from diary.errors import LoginFailedError, NotLoggedInError
 
 PEPPER = "test-pepper"
 NOW = datetime(2026, 12, 14, 9, 0, tzinfo=JST)
@@ -327,3 +328,57 @@ async def test_create_session_removes_expired_sessions_first(db):
         "b" * 64,
         hash_token(token),
     ]
+
+
+async def test_check_session_returns_row_for_valid_token(db):
+    user_id = await add_user(db)
+    token = await create_session(db, user_id, NOW)
+
+    session = await check_session(db, token, NOW + timedelta(days=1))
+
+    assert session == {
+        "user_id": user_id,
+        "expires_at": to_text(NOW + SESSION_LIFETIME),
+    }
+
+
+@pytest.mark.parametrize("token", [None, ""], ids=["no-cookie", "empty"])
+async def test_check_session_rejects_missing_token(db, token):
+    with pytest.raises(NotLoggedInError):
+        await check_session(db, token, NOW)
+
+
+async def test_check_session_rejects_unknown_token(db):
+    user_id = await add_user(db)
+    await create_session(db, user_id, NOW)
+
+    with pytest.raises(NotLoggedInError):
+        await check_session(db, "made-up-token", NOW)
+
+
+async def test_check_session_rejects_token_hash_itself(db):
+    # 台帳の控え（ハッシュ）を盗んで Cookie に入れても、ログインできない
+    user_id = await add_user(db)
+    token = await create_session(db, user_id, NOW)
+
+    with pytest.raises(NotLoggedInError):
+        await check_session(db, hash_token(token), NOW)
+
+
+async def test_check_session_accepts_one_second_before_expiry(db):
+    user_id = await add_user(db)
+    token = await create_session(db, user_id, NOW)
+    just_before = NOW + SESSION_LIFETIME - timedelta(seconds=1)
+
+    session = await check_session(db, token, just_before)
+
+    assert session["user_id"] == user_id
+
+
+async def test_check_session_rejects_at_expiry(db):
+    # 期限ちょうどで使えなくなる（delete_expired_sessions と同じ境目）
+    user_id = await add_user(db)
+    token = await create_session(db, user_id, NOW)
+
+    with pytest.raises(NotLoggedInError):
+        await check_session(db, token, NOW + SESSION_LIFETIME)

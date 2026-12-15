@@ -9,10 +9,11 @@ from diary.clock import to_text
 from diary.db import (
     add_session,
     delete_expired_sessions,
+    find_session,
     find_user_by_login_name,
     update_login_failures,
 )
-from diary.errors import LoginFailedError
+from diary.errors import LoginFailedError, NotLoggedInError
 
 MAX_FAILED_LOGINS = 5
 LOCK_DURATION = timedelta(minutes=15)
@@ -68,3 +69,15 @@ async def create_session(db, user_id, now):
         to_text(now + SESSION_LIFETIME),
     )
     return token
+
+
+async def check_session(db, token, now):
+    """ログインの印を確かめて、台帳の行（user_id・expires_at）を返す。だめなら NotLoggedInError"""
+    if not token:
+        raise NotLoggedInError
+    session = await find_session(db, hash_token(token))
+    if session is None:
+        raise NotLoggedInError
+    if datetime.fromisoformat(session["expires_at"]) <= now:
+        raise NotLoggedInError
+    return session
