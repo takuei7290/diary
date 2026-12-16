@@ -41,7 +41,10 @@ async def get_current_user(
     db: Annotated[object, Depends(get_db)],
     now: Annotated[datetime, Depends(get_now)],
 ):
-    """Cookie のログインの印を確かめて、ログインしている人の user_id を渡す。ログインしていなければ NotLoggedInError。"""
+    """Cookie のログインの印を確かめて、ログインしている人の user_id を渡す。期限を延ばす日なら延ばして request.state に印を置く。ログインしていなければ NotLoggedInError。"""
     token = request.cookies.get(SESSION_COOKIE)
     session = await auth.check_session(db, token, now)
+    if await auth.extend_session_if_due(db, token, session, now):
+        # 延ばしたことをミドルウェア（app.py）に伝える。Cookie はそこで付ける
+        request.state.session_extended = True
     return session["user_id"]

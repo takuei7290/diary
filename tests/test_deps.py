@@ -252,6 +252,14 @@ def user_app(db, now):
     async def me(user_id: Annotated[int, Depends(get_current_user)]):
         return {"user_id": user_id}
 
+    @app.middleware("http")
+    async def show_mark(request, call_next):
+        # app.py のミドルウェアのまね: deps.py が置いた印を読んで、ヘッダーで見せる
+        response = await call_next(request)
+        mark = getattr(request.state, "session_extended", False)
+        response.headers["x-session-extended"] = str(mark)
+        return response
+
     app.dependency_overrides[get_db] = lambda: db
     app.dependency_overrides[get_now] = lambda: now
     return app
@@ -300,12 +308,68 @@ async def test_get_current_user_reads_only_session_cookie(db):
 
 async def test_get_current_user_uses_now_from_get_now(db):
     user_id = await add_user(db, "hanako")
-    token = await auth.create_session(db, user_id, LOGIN_AT)
+    # 1 つ目を開くと期限が延びるので、確かめる札を分ける
+    token_a = await auth.create_session(db, user_id, LOGIN_AT)
+    token_b = await auth.create_session(db, user_id, LOGIN_AT)
     just_before = LOGIN_AT + auth.SESSION_LIFETIME - timedelta(seconds=1)
     expired = LOGIN_AT + auth.SESSION_LIFETIME
 
-    response = get_me(user_app(db, just_before), {"session": token})
+    response = get_me(user_app(db, just_before), {"session": token_a})
     assert response.json() == {"user_id": user_id}
 
     with pytest.raises(NotLoggedInError):
-        get_me(user_app(db, expired), {"session": token})
+        get_me(user_app(db, expired), {"session": token_b})
+
+
+async def expires_at_of(db, token):
+    row = await db.first(
+        "SELECT expires_at FROM sessions WHERE token_hash = ?",
+        (auth.hash_token(token),),
+    )
+    return row["expires_at"]
+
+
+async def test_get_current_user_extends_after_one_day_and_leaves_mark(db):
+    user_id = await add_user(db, "hanako")
+    token = await auth.create_session(db, user_id, LOGIN_AT)
+    next_day = LOGIN_AT + timedelta(days=1)
+
+    response = get_me(user_app(db, next_day), {"session": token})
+
+    assert response.json() == {"user_id": user_id}
+    assert response.headers["x-session-extended"] == "True"
+    assert await expires_at_of(db, token) == "2027-01-14T09:00:00+09:00"
+
+
+async def test_get_current_user_does_not_extend_within_one_day(db):
+    user_id = await add_user(db, "hanako")
+    token = await auth.create_session(db, user_id, LOGIN_AT)
+    almost_next_day = LOGIN_AT + timedelta(days=1) - timedelta(seconds=1)
+
+    response = get_me(user_app(db, almost_next_day), {"session": token})
+
+    assert response.json() == {"user_id": user_id}
+    assert response.headers["x-session-extended"] == "False"
+    assert await expires_at_of(db, token) == "2027-01-13T09:00:00+09:00"
+
+
+async def test_get_current_user_keeps_logged_in_past_first_expiry_when_used(db):
+    user_id = await add_user(db, "hanako")
+    token = await auth.create_session(db, user_id, LOGIN_AT)
+
+    for day in range(1, 41):
+        now = LOGIN_AT + timedelta(days=day)
+        response = get_me(user_app(db, now), {"session": token})
+        assert response.json() == {"user_id": user_id}
+
+
+def test_mark_is_not_left_when_not_logged_in(db):
+    app = user_app(db, LOGIN_AT)
+    client = TestClient(
+        app, base_url="https://testserver", raise_server_exceptions=False
+    )
+
+    response = client.get("/me")
+
+    assert response.status_code == 500
+    assert response.headers.get("x-session-extended") in (None, "False")
