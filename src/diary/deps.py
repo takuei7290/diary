@@ -9,6 +9,8 @@ from diary import auth, clock
 
 # ログインの印を入れる Cookie の名前（app.py・pages.py でも使う）
 SESSION_COOKIE = "session"
+# ログイン画面の URL（ログインしていないときの移動先。app.py・pages.py でも使う）
+LOGIN_URL = "/login"
 
 
 def set_session_cookie(response, token):

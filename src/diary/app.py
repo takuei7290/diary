@@ -1,7 +1,8 @@
 from fastapi import FastAPI
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 
-from diary.deps import SESSION_COOKIE, set_session_cookie
+from diary.deps import LOGIN_URL, SESSION_COOKIE, set_session_cookie
+from diary.errors import NotLoggedInError
 
 SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
@@ -32,6 +33,12 @@ async def extend_session_cookie(request, call_next):
     if getattr(request.state, "session_extended", False):
         set_session_cookie(response, request.cookies[SESSION_COOKIE])
     return response
+
+
+@app.exception_handler(NotLoggedInError)
+async def redirect_to_login(request, exc):
+    """ログインしていない（NotLoggedInError）なら、ログイン画面へ移動させる。"""
+    return RedirectResponse(LOGIN_URL, status_code=303)
 
 
 @app.get("/", response_class=HTMLResponse)

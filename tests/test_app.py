@@ -8,9 +8,15 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.testclient import TestClient
 
 from diary import auth
-from diary.app import app, extend_session_cookie
+from diary.app import (
+    add_security_headers,
+    app,
+    extend_session_cookie,
+    redirect_to_login,
+)
 from diary.clock import JST
-from diary.deps import get_current_user, get_db, get_now
+from diary.deps import LOGIN_URL, get_current_user, get_db, get_now
+from diary.errors import NotLoggedInError
 
 
 def with_env(asgi_app, **values):
@@ -57,6 +63,8 @@ def session_app(db, now):
     """extend_session_cookie だけを付けた、ログインが必要な URL を持つアプリ。"""
     test_app = FastAPI()
     test_app.middleware("http")(extend_session_cookie)
+    test_app.middleware("http")(add_security_headers)
+    test_app.add_exception_handler(NotLoggedInError, redirect_to_login)
 
     @test_app.get("/json")
     async def json_page(user_id: Annotated[int, Depends(get_current_user)]):
@@ -69,6 +77,10 @@ def session_app(db, now):
     @test_app.get("/redirect")
     async def redirect_page(user_id: Annotated[int, Depends(get_current_user)]):
         return RedirectResponse("/html", status_code=303)
+
+    @test_app.post("/save")
+    async def save(user_id: Annotated[int, Depends(get_current_user)]):
+        return {"saved": True}
 
     @test_app.get("/public")
     async def public_page():
@@ -130,3 +142,50 @@ async def test_page_without_login_check_gets_no_cookie(db):
 
     assert response.status_code == 200
     assert "set-cookie" not in response.headers
+
+
+def test_login_url_is_login():
+    assert LOGIN_URL == "/login"
+
+
+def test_app_has_redirect_to_login_handler():
+    assert app.exception_handlers[NotLoggedInError] is redirect_to_login
+
+
+def test_not_logged_in_is_sent_to_login_page(db):
+    client = TestClient(session_app(db, LOGIN_AT), base_url="https://testserver")
+
+    response = client.get("/html", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login"
+    assert "set-cookie" not in response.headers
+
+
+def test_not_logged_in_post_is_sent_to_login_page_as_get(db):
+    client = TestClient(session_app(db, LOGIN_AT), base_url="https://testserver")
+
+    response = client.post("/save", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login"
+
+
+async def test_expired_session_is_sent_to_login_page(db):
+    token = await logged_in_token(db)
+    expired = LOGIN_AT + auth.SESSION_LIFETIME
+
+    response = get_with_token(session_app(db, expired), "/html", token)
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login"
+
+
+def test_redirect_to_login_has_security_headers(db):
+    client = TestClient(session_app(db, LOGIN_AT), base_url="https://testserver")
+
+    response = client.get("/html", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert "content-security-policy" in response.headers
+    assert "strict-transport-security" in response.headers
