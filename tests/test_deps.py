@@ -2,11 +2,12 @@ import hashlib
 from types import SimpleNamespace
 from typing import Annotated
 
+import pytest
 from fastapi import Depends, FastAPI, Request
 from fastapi.testclient import TestClient
 
 from diary import passwords
-from diary.deps import get_db, get_pbkdf2
+from diary.deps import get_db, get_pbkdf2, get_pepper
 
 
 class SpyMakeDB:
@@ -33,6 +34,11 @@ def request_with_state(**state):
     for name, value in state.items():
         setattr(app.state, name, value)
     return Request({"type": "http", "app": app})
+
+
+def request_with_env(env):
+    """asgi.fetch が env を入れたあとのリクエストのまね。"""
+    return Request({"type": "http", "env": env})
 
 
 def with_env(app, env):
@@ -129,3 +135,37 @@ def test_get_pbkdf2_can_be_used_in_url_function():
     expected = hashlib.pbkdf2_hmac("sha256", "パスワード".encode(), bytes(16), 1000)
     assert response.status_code == 200
     assert response.json() == {"digest": expected.hex()}
+
+
+async def test_get_pepper_returns_pepper_from_env():
+    request = request_with_env(SimpleNamespace(PEPPER="本番の鍵"))
+
+    assert await get_pepper(request) == "本番の鍵"
+
+
+@pytest.mark.parametrize(
+    "env",
+    [SimpleNamespace(), SimpleNamespace(PEPPER=""), SimpleNamespace(PEPPER=None)],
+    ids=["ない", "空", "None"],
+)
+async def test_get_pepper_stops_when_missing_or_empty(env):
+    with pytest.raises(RuntimeError, match="PEPPER"):
+        await get_pepper(request_with_env(env))
+
+
+def test_get_pepper_missing_makes_500_and_url_function_does_not_run():
+    app = FastAPI()
+    ran = []
+
+    @app.get("/")
+    async def index(pepper: Annotated[str, Depends(get_pepper)]):
+        ran.append(pepper)
+        return {"ok": True}
+
+    client = TestClient(
+        with_env(app, SimpleNamespace(PEPPER="")), raise_server_exceptions=False
+    )
+    response = client.get("/")
+
+    assert response.status_code == 500
+    assert ran == []
