@@ -1,10 +1,12 @@
+import hashlib
 from types import SimpleNamespace
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.testclient import TestClient
 
-from diary.deps import get_db
+from diary import passwords
+from diary.deps import get_db, get_pbkdf2
 
 
 class SpyMakeDB:
@@ -23,6 +25,14 @@ def make_request(make_db, env):
     app = FastAPI()
     app.state.make_db = make_db
     return Request({"type": "http", "app": app, "env": env})
+
+
+def request_with_state(**state):
+    """entry.py が棚（app.state）に物を置いたあとのリクエストのまね。"""
+    app = FastAPI()
+    for name, value in state.items():
+        setattr(app.state, name, value)
+    return Request({"type": "http", "app": app})
 
 
 def with_env(app, env):
@@ -84,3 +94,38 @@ def test_get_db_can_be_replaced_in_tests():
 
     assert response.status_code == 200
     assert response.json() == {"db": "テスト用の DB"}
+
+
+async def test_get_pbkdf2_returns_function_put_on_app_state():
+    request = request_with_state(pbkdf2=passwords.pbkdf2)
+
+    assert await get_pbkdf2(request) is passwords.pbkdf2
+
+
+async def test_get_pbkdf2_does_not_call_the_function():
+    calls = []
+
+    async def spy_pbkdf2(password, salt, iterations):
+        calls.append((password, salt, iterations))
+        return b"x" * 32
+
+    request = request_with_state(pbkdf2=spy_pbkdf2)
+
+    assert await get_pbkdf2(request) is spy_pbkdf2
+    assert calls == []
+
+
+def test_get_pbkdf2_can_be_used_in_url_function():
+    app = FastAPI()
+    app.state.pbkdf2 = passwords.pbkdf2
+
+    @app.get("/")
+    async def index(pbkdf2_func: Annotated[object, Depends(get_pbkdf2)]):
+        digest = await pbkdf2_func("パスワード".encode(), bytes(16), 1000)
+        return {"digest": digest.hex()}
+
+    response = TestClient(app).get("/")
+
+    expected = hashlib.pbkdf2_hmac("sha256", "パスワード".encode(), bytes(16), 1000)
+    assert response.status_code == 200
+    assert response.json() == {"digest": expected.hex()}
