@@ -57,10 +57,13 @@ if request.method == "POST":  # method とそろえる
 | フォームを開けて値を取り出す | 関数の引数に `body: str = Form(...)` と書くだけ |
 | URL の中の番号を切り出す | `@app.get("/entries/{entry_id}/edit")` と書くだけ |
 
+テンプレートのファイル（`login.html` など）の中身はほとんどふつうの HTML で、`{{ }}`・`{% %}` の所だけが Jinja2 の書き方。Jinja2（Python のライブラリ）がその印を値に置きかえて、ただの HTML にしてからブラウザに返す。ブラウザには `{{ }}`・`{% %}` は届かない。
+
 | Jinja2 の書き方 | 意味 |
 |---|---|
-| `{{ … }}` | ここに値を入れる。`autoescape=True` なら自動でエスケープされる |
-| `{% for … %}` 〜 `{% endfor %}` | くり返す |
+| `{{ … }}` | ここに値を入れる（「値」）。`autoescape=True` なら自動でエスケープされる |
+| `{% if … %}` 〜 `{% endif %}` | 値があるときだけ、間を出す（「命令」） |
+| `{% for … %}` 〜 `{% endfor %}` | くり返す（「命令」） |
 
 **例**
 
@@ -71,6 +74,9 @@ async def add(body: str = Form(...)):
 ```
 
 ```html
+{% if error %}
+  <p>{{ error }}</p>   <!-- error="まちがい" なら <p>まちがい</p> になる。error がなければ何も出ない -->
+{% endif %}
 <ul>
 {% for row in rows %}
   <li>{{ row.body }}</li>

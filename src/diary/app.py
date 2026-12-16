@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 
+from diary import pages
 from diary.deps import LOGIN_URL, SESSION_COOKIE, set_session_cookie
 from diary.errors import NotLoggedInError
 
@@ -15,6 +16,7 @@ SAFE_METHODS = {"GET", "HEAD"}
 ALLOWED_FETCH_SITES = {"same-origin", "none"}
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+app.include_router(pages.router)
 
 
 @app.middleware("http")
