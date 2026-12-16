@@ -11,6 +11,18 @@ from diary import auth, clock
 SESSION_COOKIE = "session"
 
 
+def set_session_cookie(response, token):
+    """ログインの印を Cookie に付ける。守りの設定（HttpOnly・Secure・SameSite=Lax・30 日）はここだけで決める。"""
+    response.set_cookie(
+        SESSION_COOKIE,
+        token,
+        max_age=int(auth.SESSION_LIFETIME.total_seconds()),
+        secure=True,
+        httponly=True,
+        samesite="lax",
+    )
+
+
 async def get_db(request: Request):
     """リクエストごとに、データベースの窓口を作って渡す。テストでは SqliteDB に差しかえる。"""
     env = request.scope["env"]

@@ -5,6 +5,7 @@ from typing import Annotated
 
 import pytest
 from fastapi import Depends, FastAPI, Request
+from fastapi.responses import Response
 from fastapi.testclient import TestClient
 
 from diary import auth, clock, passwords
@@ -16,6 +17,7 @@ from diary.deps import (
     get_now,
     get_pbkdf2,
     get_pepper,
+    set_session_cookie,
 )
 from diary.errors import NotLoggedInError
 
@@ -373,3 +375,57 @@ def test_mark_is_not_left_when_not_logged_in(db):
 
     assert response.status_code == 500
     assert response.headers.get("x-session-extended") in (None, "False")
+
+
+def cookie_parts(response):
+    """Set-Cookie を「名前=値」と、設定の集まりに分ける（設定の名前は小文字にそろえる）。"""
+    first, *attributes = response.headers["set-cookie"].split("; ")
+    parts = {}
+    for attribute in attributes:
+        key, _, value = attribute.partition("=")
+        parts[key.lower()] = value
+    return first, parts
+
+
+def test_set_session_cookie_puts_token_with_all_protections():
+    response = Response()
+
+    set_session_cookie(response, "abc123")
+
+    first, parts = cookie_parts(response)
+    assert first == "session=abc123"
+    assert parts == {
+        "httponly": "",
+        "max-age": "2592000",
+        "path": "/",
+        "samesite": "lax",
+        "secure": "",
+    }
+
+
+def test_set_session_cookie_max_age_matches_session_lifetime():
+    response = Response()
+
+    set_session_cookie(response, "abc123")
+
+    _, parts = cookie_parts(response)
+    assert int(parts["max-age"]) == auth.SESSION_LIFETIME.total_seconds()
+    assert int(parts["max-age"]) == 30 * 24 * 60 * 60
+
+
+async def test_cookie_set_by_set_session_cookie_is_read_by_get_current_user(db):
+    user_id = await add_user(db, "hanako")
+    token = await auth.create_session(db, user_id, LOGIN_AT)
+    app = user_app(db, LOGIN_AT)
+
+    @app.get("/give")
+    async def give():
+        response = Response()
+        set_session_cookie(response, token)
+        return response
+
+    client = TestClient(app, base_url="https://testserver")
+    client.get("/give")
+    response = client.get("/me")
+
+    assert response.json() == {"user_id": user_id}
