@@ -1,4 +1,5 @@
 import hashlib
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Annotated
 
@@ -6,8 +7,9 @@ import pytest
 from fastapi import Depends, FastAPI, Request
 from fastapi.testclient import TestClient
 
-from diary import passwords
-from diary.deps import get_db, get_pbkdf2, get_pepper
+from diary import clock, passwords
+from diary.clock import JST
+from diary.deps import get_db, get_now, get_pbkdf2, get_pepper
 
 
 class SpyMakeDB:
@@ -169,3 +171,54 @@ def test_get_pepper_missing_makes_500_and_url_function_does_not_run():
 
     assert response.status_code == 500
     assert ran == []
+
+
+async def test_get_now_returns_current_japan_time():
+    before = datetime.now(JST)
+    now = await get_now()
+    after = datetime.now(JST)
+
+    assert before <= now <= after
+    assert now.utcoffset() == timedelta(hours=9)
+
+
+async def test_get_now_uses_clock_now(monkeypatch):
+    stopped = datetime(2026, 12, 14, 9, 0, tzinfo=JST)
+    monkeypatch.setattr(clock, "now", lambda: stopped)
+
+    assert await get_now() == stopped
+
+
+def test_get_now_is_same_within_request_and_new_for_next_request(monkeypatch):
+    times = iter(
+        [
+            datetime(2026, 12, 14, 23, 59, 59, tzinfo=JST),
+            datetime(2026, 12, 15, 0, 0, 0, tzinfo=JST),
+        ]
+    )
+    monkeypatch.setattr(clock, "now", lambda: next(times))
+
+    async def get_user_checked_at(now: Annotated[datetime, Depends(get_now)]):
+        return now
+
+    app = FastAPI()
+
+    @app.get("/")
+    async def index(
+        checked_at: Annotated[datetime, Depends(get_user_checked_at)],
+        now: Annotated[datetime, Depends(get_now)],
+    ):
+        return {"checked_at": checked_at.isoformat(), "now": now.isoformat()}
+
+    client = TestClient(app)
+    first = client.get("/").json()
+    second = client.get("/").json()
+
+    assert first == {
+        "checked_at": "2026-12-14T23:59:59+09:00",
+        "now": "2026-12-14T23:59:59+09:00",
+    }
+    assert second == {
+        "checked_at": "2026-12-15T00:00:00+09:00",
+        "now": "2026-12-15T00:00:00+09:00",
+    }

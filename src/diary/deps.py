@@ -2,6 +2,8 @@
 
 from fastapi import Request
 
+from diary import clock
+
 
 async def get_db(request: Request):
     """リクエストごとに、データベースの窓口を作って渡す。テストでは SqliteDB に差しかえる。"""
@@ -21,3 +23,8 @@ async def get_pepper(request: Request):
     if not pepper:
         raise RuntimeError("PEPPER が設定されていません")
     return pepper
+
+
+async def get_now():
+    """今の日本時間を渡す。テストでは止めた時計に差しかえる。"""
+    return clock.now()
