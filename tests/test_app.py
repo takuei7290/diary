@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from typing import Annotated
 
 import pytest
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.testclient import TestClient
 
@@ -13,6 +13,7 @@ from diary.app import (
     app,
     extend_session_cookie,
     redirect_to_login,
+    reject_cross_site_requests,
 )
 from diary.clock import JST
 from diary.deps import LOGIN_URL, get_current_user, get_db, get_now
@@ -189,3 +190,124 @@ def test_redirect_to_login_has_security_headers(db):
     assert response.status_code == 303
     assert "content-security-policy" in response.headers
     assert "strict-transport-security" in response.headers
+
+
+def csrf_app():
+    """reject_cross_site_requests だけを付けた、データを変える URL を持つアプリ。"""
+    test_app = FastAPI()
+    test_app.middleware("http")(reject_cross_site_requests)
+    test_app.state.ran = []
+
+    @test_app.api_route("/change", methods=["GET", "HEAD", "POST", "PUT", "DELETE"])
+    async def change(request: Request):
+        test_app.state.ran.append(request.method)
+        return {"ok": True}
+
+    return test_app
+
+
+def send(test_app, method, headers):
+    client = TestClient(test_app, base_url="https://testserver")
+    return client.request(method, "/change", headers=headers)
+
+
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_csrf_lets_safe_methods_through_even_from_other_site(method):
+    test_app = csrf_app()
+
+    response = send(test_app, method, {"Sec-Fetch-Site": "cross-site"})
+
+    assert response.status_code == 200
+    assert test_app.state.ran == [method]
+
+
+@pytest.mark.parametrize("fetch_site", ["same-origin", "none"])
+def test_csrf_lets_post_from_own_site_or_user_through(fetch_site):
+    test_app = csrf_app()
+
+    response = send(test_app, "POST", {"Sec-Fetch-Site": fetch_site})
+
+    assert response.status_code == 200
+    assert test_app.state.ran == ["POST"]
+
+
+@pytest.mark.parametrize("fetch_site", ["same-site", "cross-site", "unknown"])
+def test_csrf_rejects_post_from_other_site(fetch_site):
+    test_app = csrf_app()
+
+    response = send(test_app, "POST", {"Sec-Fetch-Site": fetch_site})
+
+    assert response.status_code == 403
+    assert response.text == "よそのサイトからの送信は受け付けていません"
+    assert test_app.state.ran == []
+
+
+@pytest.mark.parametrize("method", ["PUT", "DELETE"])
+def test_csrf_checks_other_changing_methods_too(method):
+    test_app = csrf_app()
+
+    response = send(test_app, method, {"Sec-Fetch-Site": "cross-site"})
+
+    assert response.status_code == 403
+    assert test_app.state.ran == []
+
+
+def test_csrf_without_fetch_site_lets_own_origin_through():
+    test_app = csrf_app()
+
+    response = send(test_app, "POST", {"Origin": "https://testserver"})
+
+    assert response.status_code == 200
+    assert test_app.state.ran == ["POST"]
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Origin": "https://evil.workers.dev"},
+        {"Origin": "http://testserver"},
+        {"Origin": "https://testserver.evil.dev"},
+        {"Origin": "null"},
+        {},
+    ],
+    ids=["よそ", "http", "後ろに足した", "null", "ヘッダーなし"],
+)
+def test_csrf_without_fetch_site_rejects_other_or_missing_origin(headers):
+    test_app = csrf_app()
+
+    response = send(test_app, "POST", headers)
+
+    assert response.status_code == 403
+    assert test_app.state.ran == []
+
+
+def test_csrf_trusts_fetch_site_over_origin():
+    test_app = csrf_app()
+
+    response = send(
+        test_app,
+        "POST",
+        {"Sec-Fetch-Site": "cross-site", "Origin": "https://testserver"},
+    )
+
+    assert response.status_code == 403
+    assert test_app.state.ran == []
+
+
+def test_real_app_rejects_cross_site_post_with_security_headers():
+    client = TestClient(app, base_url="https://testserver")
+
+    response = client.post("/", headers={"Sec-Fetch-Site": "cross-site"})
+
+    assert response.status_code == 403
+    assert "content-security-policy" in response.headers
+    assert "strict-transport-security" in response.headers
+
+
+def test_real_app_passes_same_origin_post_to_routing():
+    client = TestClient(app, base_url="https://testserver")
+
+    response = client.post("/", headers={"Sec-Fetch-Site": "same-origin"})
+
+    # 「/」に POST の URL はないので 405。CSRF の係は通り抜けた
+    assert response.status_code == 405

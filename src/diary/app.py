@@ -1,5 +1,5 @@
 from fastapi import FastAPI
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 
 from diary.deps import LOGIN_URL, SESSION_COOKIE, set_session_cookie
 from diary.errors import NotLoggedInError
@@ -11,8 +11,28 @@ SECURITY_HEADERS = {
 }
 
 HSTS_VALUE = "max-age=31536000"
+SAFE_METHODS = {"GET", "HEAD"}
+ALLOWED_FETCH_SITES = {"same-origin", "none"}
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.middleware("http")
+async def reject_cross_site_requests(request, call_next):
+    """データを変える送信（GET・HEAD 以外）は、送り元のヘッダーを見て、よそのサイトからなら断る（403）。"""
+    if request.method in SAFE_METHODS:
+        return await call_next(request)
+    fetch_site = request.headers.get("sec-fetch-site")
+    if fetch_site is not None:
+        allowed = fetch_site in ALLOWED_FETCH_SITES
+    else:
+        own_origin = f"{request.url.scheme}://{request.url.netloc}"
+        allowed = request.headers.get("origin") == own_origin
+    if not allowed:
+        return PlainTextResponse(
+            "よそのサイトからの送信は受け付けていません", status_code=403
+        )
+    return await call_next(request)
 
 
 @app.middleware("http")
