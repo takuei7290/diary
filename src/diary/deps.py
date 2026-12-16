@@ -1,8 +1,14 @@
 """ホールの段の下ごしらえ係: データベース・ペッパー・今の時刻・ログインしている人を用意して URL の関数に渡す"""
 
-from fastapi import Request
+from datetime import datetime
+from typing import Annotated
 
-from diary import clock
+from fastapi import Depends, Request
+
+from diary import auth, clock
+
+# ログインの印を入れる Cookie の名前（app.py・pages.py でも使う）
+SESSION_COOKIE = "session"
 
 
 async def get_db(request: Request):
@@ -28,3 +34,14 @@ async def get_pepper(request: Request):
 async def get_now():
     """今の日本時間を渡す。テストでは止めた時計に差しかえる。"""
     return clock.now()
+
+
+async def get_current_user(
+    request: Request,
+    db: Annotated[object, Depends(get_db)],
+    now: Annotated[datetime, Depends(get_now)],
+):
+    """Cookie のログインの印を確かめて、ログインしている人の user_id を渡す。ログインしていなければ NotLoggedInError。"""
+    token = request.cookies.get(SESSION_COOKIE)
+    session = await auth.check_session(db, token, now)
+    return session["user_id"]

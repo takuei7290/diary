@@ -7,9 +7,17 @@ import pytest
 from fastapi import Depends, FastAPI, Request
 from fastapi.testclient import TestClient
 
-from diary import clock, passwords
+from diary import auth, clock, passwords
 from diary.clock import JST
-from diary.deps import get_db, get_now, get_pbkdf2, get_pepper
+from diary.deps import (
+    SESSION_COOKIE,
+    get_current_user,
+    get_db,
+    get_now,
+    get_pbkdf2,
+    get_pepper,
+)
+from diary.errors import NotLoggedInError
 
 
 class SpyMakeDB:
@@ -222,3 +230,82 @@ def test_get_now_is_same_within_request_and_new_for_next_request(monkeypatch):
         "checked_at": "2026-12-15T00:00:00+09:00",
         "now": "2026-12-15T00:00:00+09:00",
     }
+
+
+LOGIN_AT = datetime(2026, 12, 14, 9, 0, tzinfo=JST)
+ADD_USER = (
+    "INSERT INTO users (login_name, display_name, password_hash, locked_until)"
+    " VALUES (?, ?, 'hash', '2026-12-01T00:00:00+09:00')"
+)
+
+
+async def add_user(db, login_name):
+    result = await db.run(ADD_USER, (login_name, login_name))
+    return result["last_row_id"]
+
+
+def user_app(db, now):
+    """get_current_user を使う URL を 1 つ持ったアプリ。db と時計は差しかえる。"""
+    app = FastAPI()
+
+    @app.get("/me")
+    async def me(user_id: Annotated[int, Depends(get_current_user)]):
+        return {"user_id": user_id}
+
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_now] = lambda: now
+    return app
+
+
+def get_me(app, cookies=None):
+    client = TestClient(app, base_url="https://testserver")
+    headers = {}
+    if cookies:
+        headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in cookies.items())
+    return client.get("/me", headers=headers)
+
+
+def test_session_cookie_name_is_session():
+    assert SESSION_COOKIE == "session"
+
+
+async def test_get_current_user_returns_user_id_of_cookie_owner(db):
+    await add_user(db, "taro")
+    hanako_id = await add_user(db, "hanako")
+    token = await auth.create_session(db, hanako_id, LOGIN_AT)
+
+    response = get_me(user_app(db, LOGIN_AT), {"session": token})
+
+    assert response.status_code == 200
+    assert response.json() == {"user_id": hanako_id}
+
+
+def test_get_current_user_without_cookie_is_not_logged_in(db):
+    with pytest.raises(NotLoggedInError):
+        get_me(user_app(db, LOGIN_AT))
+
+
+def test_get_current_user_with_unknown_token_is_not_logged_in(db):
+    with pytest.raises(NotLoggedInError):
+        get_me(user_app(db, LOGIN_AT), {"session": "unknown-token"})
+
+
+async def test_get_current_user_reads_only_session_cookie(db):
+    user_id = await add_user(db, "hanako")
+    token = await auth.create_session(db, user_id, LOGIN_AT)
+
+    with pytest.raises(NotLoggedInError):
+        get_me(user_app(db, LOGIN_AT), {"token": token, "Session": token})
+
+
+async def test_get_current_user_uses_now_from_get_now(db):
+    user_id = await add_user(db, "hanako")
+    token = await auth.create_session(db, user_id, LOGIN_AT)
+    just_before = LOGIN_AT + auth.SESSION_LIFETIME - timedelta(seconds=1)
+    expired = LOGIN_AT + auth.SESSION_LIFETIME
+
+    response = get_me(user_app(db, just_before), {"session": token})
+    assert response.json() == {"user_id": user_id}
+
+    with pytest.raises(NotLoggedInError):
+        get_me(user_app(db, expired), {"session": token})
