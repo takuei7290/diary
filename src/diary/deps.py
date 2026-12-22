@@ -25,6 +25,16 @@ def set_session_cookie(response, token):
     )
 
 
+def delete_session_cookie(response):
+    """ログインの印の Cookie を消す（ログアウト）。設定は set_session_cookie とそろえる。"""
+    response.delete_cookie(
+        SESSION_COOKIE,
+        secure=True,
+        httponly=True,
+        samesite="lax",
+    )
+
+
 async def get_db(request: Request):
     """リクエストごとに、データベースの窓口を作って渡す。テストでは SqliteDB に差しかえる。"""
     env = request.scope["env"]

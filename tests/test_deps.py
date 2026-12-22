@@ -12,6 +12,7 @@ from diary import auth, clock, passwords
 from diary.clock import JST
 from diary.deps import (
     SESSION_COOKIE,
+    delete_session_cookie,
     get_current_user,
     get_db,
     get_now,
@@ -429,3 +430,53 @@ async def test_cookie_set_by_set_session_cookie_is_read_by_get_current_user(db):
     response = client.get("/me")
 
     assert response.json() == {"user_id": user_id}
+
+
+def test_delete_session_cookie_expires_it_now_with_same_protections():
+    response = Response()
+
+    delete_session_cookie(response)
+
+    first, parts = cookie_parts(response)
+    assert first == 'session=""'
+    assert parts["max-age"] == "0"
+    assert parts["path"] == "/"
+    assert parts["samesite"] == "lax"
+    assert "httponly" in parts
+    assert "secure" in parts
+
+
+def test_delete_session_cookie_uses_same_settings_as_set_session_cookie():
+    set_response = Response()
+    delete_response = Response()
+
+    set_session_cookie(set_response, "abc123")
+    delete_session_cookie(delete_response)
+
+    _, set_parts = cookie_parts(set_response)
+    _, delete_parts = cookie_parts(delete_response)
+    for name in ["path", "samesite", "httponly", "secure"]:
+        assert delete_parts[name] == set_parts[name]
+
+
+def test_cookie_is_gone_from_browser_after_delete_session_cookie():
+    app = FastAPI()
+
+    @app.get("/give")
+    async def give():
+        response = Response()
+        set_session_cookie(response, "abc123")
+        return response
+
+    @app.get("/take")
+    async def take():
+        response = Response()
+        delete_session_cookie(response)
+        return response
+
+    client = TestClient(app, base_url="https://testserver")
+    client.get("/give")
+    assert client.cookies.get(SESSION_COOKIE) == "abc123"
+
+    client.get("/take")
+    assert client.cookies.get(SESSION_COOKIE) is None
