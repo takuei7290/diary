@@ -11,6 +11,8 @@ from fastapi.templating import Jinja2Templates
 from diary import auth
 from diary.deps import (
     LOGIN_URL,
+    SESSION_COOKIE,
+    delete_session_cookie,
     get_current_user,
     get_db,
     get_now,
@@ -68,3 +70,16 @@ async def timeline(
 ):
     """タイムライン（トップページ）。ログインしていなければログイン画面へ。日記の一覧は Step 8 で作る。"""
     return templates.TemplateResponse(request, "timeline.html", {})
+
+
+@router.post("/logout")
+async def logout(
+    request: Request,
+    db: Annotated[object, Depends(get_db)],
+):
+    """ログアウト。台帳から札を消し、Cookie も消してログイン画面へ。get_current_user は使わない（延長の Cookie を付けなおさないため）。"""
+    token = request.cookies.get(SESSION_COOKIE)
+    await auth.logout(db, token)
+    response = RedirectResponse(LOGIN_URL, status_code=303)
+    delete_session_cookie(response)
+    return response

@@ -288,3 +288,96 @@ async def test_timeline_same_day_does_not_set_cookie(db, login_client):
 
     assert response.status_code == 200
     assert "set-cookie" not in response.headers
+
+
+def post_logout(client, headers=SAME_ORIGIN):
+    return client.post("/logout", headers=headers, follow_redirects=False)
+
+
+async def count_sessions(db):
+    row = await db.first("SELECT count(*) AS n FROM sessions")
+    return row["n"]
+
+
+async def test_logout_deletes_session_and_cookie_then_goes_to_login(db, login_client):
+    await logged_in_cookie(db, login_client)
+    assert await count_sessions(db) == 1
+
+    response = post_logout(login_client)
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login"
+    cookie = response.headers["set-cookie"]
+    assert cookie.startswith('session="";')
+    assert "Max-Age=0" in cookie
+    assert await count_sessions(db) == 0
+
+
+async def test_after_logout_timeline_goes_to_login_page(db, login_client):
+    await logged_in_cookie(db, login_client)
+
+    post_logout(login_client)
+    response = login_client.get("/", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login"
+
+
+async def test_old_token_cannot_be_used_after_logout(db, login_client):
+    await add_user(db)
+    login = post_login(login_client, {"login_name": "hanako", "password": PASSWORD})
+    token = session_token_from(login)
+
+    post_logout(login_client)
+    response = login_client.get(
+        "/", headers={"Cookie": f"session={token}"}, follow_redirects=False
+    )
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login"
+
+
+async def test_logout_on_extend_day_does_not_set_cookie_again(db, login_client):
+    await logged_in_cookie(db, login_client)
+    app.dependency_overrides[get_now] = lambda: NOW + timedelta(days=1)
+
+    response = post_logout(login_client)
+
+    cookies = response.headers.get_list("set-cookie")
+    assert len(cookies) == 1
+    assert "Max-Age=0" in cookies[0]
+
+
+async def test_logout_keeps_other_device_session(db, login_client):
+    await add_user(db)
+    data = {"login_name": "hanako", "password": PASSWORD}
+    other_device = session_token_from(post_login(login_client, data))
+    post_login(login_client, data)
+
+    post_logout(login_client)
+
+    assert await count_sessions(db) == 1
+    session = await auth.check_session(db, other_device, NOW)
+    assert session is not None
+
+
+def test_logout_without_cookie_just_goes_to_login(login_client):
+    response = post_logout(login_client)
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login"
+
+
+async def test_logout_from_other_site_is_rejected(db, login_client):
+    await logged_in_cookie(db, login_client)
+
+    response = post_logout(login_client, headers={"Sec-Fetch-Site": "cross-site"})
+
+    assert response.status_code == 403
+    assert await count_sessions(db) == 1
+
+
+def test_logout_by_get_is_not_allowed(login_client):
+    response = login_client.get("/logout", follow_redirects=False)
+
+    assert response.status_code == 405
