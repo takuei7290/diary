@@ -440,7 +440,7 @@ flowchart TD
 | 相手のカード | 編集ボタンを出さない |
 | 「もっと見る」 | いちばん下に出ている日付より前の 30 日分を足して出す（`/?before=…`）。続きがなければボタンを出さない |
 | 日記が 1 件もない（使い始め） | 「まだ日記はありません」と ✏️ への案内を出す |
-| 右上のログアウト（✏️ の隣に小さく） | ログアウトしてログイン画面に移る。まちがえて押さないように確認を出す |
+| 右上のログアウト（✏️ の隣に小さく） | ログアウトしてログイン画面に移る。まちがえて押さないように確認を出す（確認の窓は JavaScript が要るので、削除の確認と一緒に Step 9 で付ける。Step 6 では確認なしで、POST のフォームのボタンだけ） |
 
 #### 1 日分の日記
 
@@ -476,11 +476,17 @@ flowchart TD
 | ログイン成功 | タイムラインに移る |
 | ログイン失敗 | 「ログイン名かパスワードがちがいます」と出す。どちらがちがうかは言わない（ログイン名が存在するかどうかを他人に知られないため） |
 
-- ログイン名の入力欄には `autocapitalize="none"`・`autocorrect="off"` を付ける。ログイン名は小文字の英数字だけ（[データ型](#データ型)）なので、iPhone のキーボードが 1 文字目を大文字にしたり、別の単語に直したりすると、ログインに失敗するため。サーバーは入力をそのまま使う（小文字に直さない）
+- ログイン名の入力欄には `autocapitalize="none"`・`autocorrect="off"` を付ける。ログイン名は小文字の英数字だけ（[データ型](#データ型)）なので、iPhone のキーボードが 1 文字目を大文字にしたり、別の単語に直したりすると、ログインに失敗するため
+- サーバーも、入力されたログイン名を小文字に直して（`.lower()`）から探す（Step 6 で変えた。下の表）
+- まちがえたときは、打ったログイン名を入力欄に残す（パスワードは残さない）。空のまま送られても、英語のエラー（422）にせず、同じメッセージを出す
+
+| 決めたこと | 理由 |
+|---|---|
+| サーバーで入力を小文字に直してから探す（Step 6 で、設計のときの「そのまま使う」から変えた） | アカウントは小文字でしか作れないので、大文字まじりの入力は打ちまちがいではない。入力欄の設定が効かないキーボード・ブラウザでもつまずかない。総当たり対策は「見つかったユーザーの行」で数えるので、数え方がずれることもない |
 
 | 選ばなかった案 | 選ばなかった理由 |
 |---|---|
-| サーバーで入力を小文字に直してから探す | 入れた文字と別の文字で探すことになり、総当たり対策（同じログイン名で 5 回）の数え方も小文字にそろえる必要が出る。入力欄の設定で、つまずく原因（キーボード）を止めれば足りる |
+| サーバーは入力をそのまま使い、入力欄の設定だけでキーボードを止める（設計のときの案） | 入力欄の設定に頼りきりになる。小文字に直しても、別の人と混ざることはない |
 
 #### エラーのとき（全画面共通）
 
@@ -869,12 +875,30 @@ Web アプリでほぼ必ず対策する攻撃。具体的なやり方は、表�
 
 - FastAPI には CSRF の対策が付いていない
 
+作ってわかったこと（Step 6、2026-12-16）:
+
+| 決めたこと | 理由 |
+|---|---|
+| 「自分」の `Origin` は、本番のドメインを文字で書かず、リクエストの URL から作る（`f"{request.url.scheme}://{request.url.netloc}"`） | 本番（`https://diary.takulab.workers.dev`）・手元（`http://localhost:8787`）・テスト（`https://testserver`）のどこでも正しく決まる。攻撃者は本人のブラウザが送る `Host` を書きかえられないので、守りは弱くならない |
+| 見るだけの送信は `GET`・`HEAD`（`SAFE_METHODS`）。それ以外（`POST`・`PUT`・`DELETE` など）を確かめる | `HEAD` は中身なしの `GET` で、データを変えない |
+| 断るときは、今は文字だけの 403（「よそのサイトからの送信は受け付けていません」） | HTML のエラー画面は Step 7 の受け止め係でまとめて作る |
+| CSRF の係は、`app.py` のミドルウェアの一番上に書く | ミドルウェアは、上に書いたものほど内側になる（試して確かめた）。一番内側にすると、断った 403 も外側のセキュリティヘッダーの係を通る |
+
+確かめた結果（使い捨てブランチ `chore/try-cookie` で仮の `/try` を作り、手元と本番で試した。2026-12-13）:
+
+| # | 確かめたこと | 結果 |
+|---|---|---|
+| 1 | Workers・`pywrangler dev` を通しても、`Sec-Fetch-Site`・`Origin` がそのまま届くか（iPhone の Safari と PC で） | 手元（PC の Chrome）・本番（PC の Chrome・iPhone の Safari）のすべてで届いた。アドレス欄から開いた GET は `none`・`Origin` なし。フォームの POST は `same-origin`・`https://diary.takulab.workers.dev`（手元は `http://localhost:8787`）。合言葉の形はいらない |
+| 2 | 本番を `http://` で開けるか | 開けなかった。PC の Chrome は `307 Internal Redirect`（`Non-Authoritative-Reason: HSTS`）で `https://` に移った。`chrome://net-internals/#hsts` で `.dev` の preload（`static_sts_domain: dev`）と、こちらの HSTS ヘッダーの両方が入っていた。iPhone の Safari もアドレス欄が `https://` に変わった。`http://` を `https://` へ移すミドルウェアはいらない |
+
+- Step 6 で作った CSRF の係を `pywrangler dev` で動かすと、よその `Origin`・ヘッダーなし・`cross-site` は 403、自分の `Origin`・`same-origin` は通った（2026-12-16）
+- `pywrangler dev` は、手元の URL と同じホストの `Origin`（`https://localhost:8799`）を `http://` に書きかえてアプリに渡した（よそのホストの `Origin` はそのまま）。手元の道具の動きで、アプリの問題ではない
+
 まだ確かめていないこと:
 
 | # | 確かめること | いつ | だめだったら |
 |---|---|---|---|
-| 1 | Workers・`pywrangler dev` を通しても、`Sec-Fetch-Site`・`Origin` がそのまま届くか（iPhone の Safari と PC で） | Step 6 を作るとき | 合言葉の形にする |
-| 2 | 本番を `http://` で開けるか（iPhone の Safari と PC で）。`.dev` はドメイン全体が HSTS preload の一覧に入っていて、ブラウザなら `https://` に移る見こみ（記憶。Step 3 で開けたのは一覧を使わない道具だったかもしれない）。開けたとき（`Sec-Fetch-Site` が付かない）、`Origin` で確かめられるか | Step 6 を作るとき | HSTS は付けると決めた（[セキュリティヘッダー](#セキュリティヘッダー)）が、1 回目に `http://` で開いたときは効かない。ミドルウェアで `http://` を `https://` へ移す |
+| 3 | 本番で、`request.url` から作った「自分」が `https://diary.takulab.workers.dev` になるか（手元では `http://localhost:8787` になった） | Step 6 をマージして公開したあと | `Sec-Fetch-Site` が付くブラウザでは困らないが、付かないときに自分の送信まで断ってしまう。そのときは本番のドメインを設定（`wrangler.jsonc` の `vars`）から読む |
 
 ### セキュリティヘッダー
 
@@ -1052,6 +1076,7 @@ main は保護しているので（[CI / CD](#ci--cd)）、ドキュメントだ
 | テンプレートのエスケープ | FastAPI の `Jinja2Templates` を使う | `.html` のテンプレートは自動でエスケープされる（`<script>` が `&lt;script&gt;` になる）ことを確かめた（fastapi 0.165.2・jinja2 3.1.6、2026-12-06） |
 | 説明ページ | 作らない（`FastAPI(docs_url=None, redoc_url=None, openapi_url=None)`） | 何も設定しないと、`/docs`・`/redoc`・`/openapi.json` で URL の一覧と使い方が誰でも見られる（試して確かめた）。API を使うのは自分の JavaScript だけなので、外に見せる必要がない |
 | エラーの返し方 | 自分で決める（下の表）。入力チェックは FastAPI の自動チェックに任せず、自分の関数で確かめる。それ以外のエラーは受け止め係（`exception_handler`）で、URL が `/api/` で始まるかを見て HTML か JSON かを決める | 何も設定しないと、エラーは英語の JSON や `Internal Server Error` の文字だけで返る（試して確かめた）。[エラー処理](#エラー処理) の「やさしい日本語」「書いた本文は消さない」「くわしい中身は出さない」に合わせるため |
+| `Depends`・`Form` の書き方 | `db: Annotated[object, Depends(get_db)]`・`login_name: Annotated[str, Form()] = ""` の形で書く | `db=Depends(get_db)` の形は、ruff 0.17.6 の B008（引数の初期値で関数を呼ばない）で止まる（`B` を選んでいなくても出た。Step 6 で確かめた）。`Annotated` の形は FastAPI もすすめている |
 | 必要なライブラリ | `fastapi`・`jinja2`・`python-multipart` | `python-multipart` はフォームの中身を読む部品。ないと、フォームを受け取る関数を書いた時点でアプリが起動しない（試して確かめた）。Python だけで書かれている（0.0.34、`py3-none-any`）。手元の Workers（`pywrangler dev`）で読みこめた（Step 4、2026-12-07） |
 
 エラーの返し方:
@@ -1091,13 +1116,21 @@ Cookie には長いランダムな文字列（印）だけを入れ、「誰の�
 
 | # | 確かめること | いつ・どこで | だめだったら |
 |---|---|---|---|
-| 1 | iPhone のホーム画面から開いた PWA でログインし、1 日以上たってもログインしたままか（Cookie が残っているか） | 本番で。Safari では Step 6 を作ったあと、ホーム画面の PWA では Step 12 | 完成の条件 2（次の日もログインせずに使える）にひびくので、原因を調べて持ち方を見直す |
-| 2 | 手元の開発（`pywrangler dev` は `http://`）でも、`Secure` の Cookie でログインできるか | Step 6 を作るとき、手元で | 開発用のときだけ `Secure` を外す（本番では必ず付ける。切りかえ方は [開発用と本番の切りかえ方](#開発用と本番の切りかえ方)） |
-| 3 | Workers の中でも、ミドルウェアで付けた Cookie が届くか（手元の Python では届いた） | Step 6 を作るとき、`pywrangler dev` で | URL の関数ごとに Cookie を付ける形にする |
+| 1 | iPhone のホーム画面から開いた PWA でログインし、1 日以上たってもログインしたままか（Cookie が残っているか） | 本番で。Safari では Step 6 を公開したあと、ホーム画面の PWA では Step 12 | 完成の条件 2（次の日もログインせずに使える）にひびくので、原因を調べて持ち方を見直す |
+
+確かめた結果（使い捨てブランチ `chore/try-cookie`、2026-12-13。Step 6 のログインでも同じだった、2026-12-16〜12-22）:
+
+| # | 確かめたこと | 結果 |
+|---|---|---|
+| 2 | 手元の開発（`pywrangler dev` は `http://`）でも、`Secure` の Cookie でログインできるか | できた。PC の Chrome は `http://localhost` を安全な URL として扱い、`Secure` の Cookie を次のリクエストで送り返した。開発用でも `Secure` を外さない |
+| 3 | Workers の中でも、ミドルウェアで付けた Cookie が届くか | 手元・本番（PC・iPhone）で届いた。URL の関数ごとに付ける形はいらない |
+
+- 手元で Step 6 のログインを作ったあと、ログインした Cookie が数日たっても残っていて、`/` を開くとログイン画面を通らずにトップページが出た（PC の Chrome、2026-12-22）
 
 | 選ばなかった案 | 選ばなかった理由 |
 |---|---|
 | Cookie だけ（署名つきの印に「誰か・いつまで」を入れる） | 一度渡した印を、あとから無効にしにくい。ログアウト・パスワード変更・全部切るコマンドを作るには、別のしくみが必要になる |
+| ログインを外の道具・サービスに任せる（Better Auth など） | 設計のときは比べていなかった（Step 6 で気づいた）。調べると、Better Auth は TypeScript 専用で、Python 版は有志が作ったもので、使うデータベースの道具（SQLAlchemy）が D1 につながらない見こみ。2 人用で要るのは「ログイン名とパスワード・30 日の期限・5 回で 15 分待ち」だけなので、自分で作った |
 
 ### 言語のバージョン
 
@@ -1345,9 +1378,9 @@ diary/
 │   └── notes/                # 質問メモ（python.md・web.md・database.md）
 ├── src/                      # Workers に送るもの（アプリのコード）
 │   ├── entry.py              # 入り口（wrangler.jsonc の main）。Workers とつなぐだけの薄いファイル
-│   ├── workers_parts.py      # ★ Workers でしか動かない部品（D1 用の変換プラグ・PBKDF2）。名前は仮。中身ができるときに作る
+│   ├── workers_parts.py      # Workers でしか動かない部品（D1 用の変換プラグ D1DB・Web Crypto の PBKDF2）
 │   ├── diary/                # アプリの中身（ルール・データベースの処理・画面）。分け方は「モジュール設計」
-│   └── templates/            # ★ Jinja2 の HTML のひな形
+│   └── templates/            # Jinja2 の HTML のひな形（login.html・timeline.html）
 ├── public/                   # ★ CSS・JavaScript・PWA のアイコンなど、そのまま配るファイル
 ├── migrations/               # 表を作る・変える SQL のファイル（0001_create_tables.sql …）
 ├── scripts/                  # 手元で打つ運用のコマンド（下の「運用のコマンド」）
@@ -1533,7 +1566,7 @@ flowchart TB
 | もの | なぜ Workers でしか動かないか | 置き場所 |
 |---|---|---|
 | 入り口 | `from workers import WorkerEntrypoint` | `src/entry.py` |
-| D1 用の変換プラグ | UNIQUE のエラーの種類が `pyodide.ffi.JsException`（Workers の中にしかない） | `src/workers_parts.py`（名前は仮） |
+| D1 用の変換プラグ | UNIQUE のエラーの種類が `pyodide.ffi.JsException`（Workers の中にしかない） | `src/workers_parts.py` |
 | PBKDF2 の計算 | Workers の `hashlib` には `pbkdf2_hmac` がない。`js.crypto`（Web Crypto）を使う | `src/workers_parts.py` |
 
 ```mermaid
@@ -1557,7 +1590,8 @@ flowchart TB
 | PBKDF2 の関数の形は `await pbkdf2(パスワードのバイト列, ソルト, 回数)` → 32 バイト | Web Crypto が `await` を使うので、手元版も `await` で呼ぶ形にそろえる |
 | 手元版（アカウントを作るコマンド・テスト用）は `passwords.py` に置き、中で `hashlib.pbkdf2_hmac` を呼ぶ | `hashlib.pbkdf2_hmac` は Workers の中にないが、呼ばなければエラーにならない |
 | `js`・`pyodide`・`workers`・`asgi` を import してよいのは `entry.py` と `workers_parts.py` だけ。ruff の TID251（使ってはいけない import を止める）で全部のファイル（`tests/`・`scripts/` も）で止め、この 2 つだけ `per-file-ignores` で例外にする（`pyproject.toml`） | うっかり `diary/` の中で import すると、テストが全部動かなくなる。しかも手元では `pyodide` だけは止まらない（下の「試した結果」）ので、ruff で止める |
-| `workers_parts.py` は、中身（D1 用の変換プラグ・PBKDF2）を作るときに作る | 空のファイルを先に置いても使い道がない |
+| `workers_parts.py` は、中身（D1 用の変換プラグ・PBKDF2）を作るときに作る（Step 6 で作った） | 空のファイルを先に置いても使い道がない |
+| `entry.py` は、棚（`app.state`）に D1 用の変換プラグの**クラス**（`app.state.make_db = D1DB`）と PBKDF2 の関数（`app.state.pbkdf2 = pbkdf2`）を置く。`deps.get_db` がリクエストごとに `make_db(request.scope["env"].DB)` で作る | `entry.py` が読みこまれるときは、まだリクエストが来ておらず、D1（`env.DB`）がない。作り方だけ置いておき、材料が届いたら作る |
 | `src/` 直下のファイルの名前は、Python に元からあるもの（`platform`・`secrets` など）とぶつからないものにする | `src/` 直下は包みの名前が付かないため（[ディレクトリ構成](#ディレクトリ構成)） |
 
 | 選ばなかった案 | 選ばなかった理由 |
@@ -1633,7 +1667,59 @@ Cookie を付けるのは、`app.py` に置く **ミドルウェア**（すべ�
 | 移動（`RedirectResponse`・303） | 届かなかった | 届いた |
 | ログインしていない URL（印を置かない） | ― | 付かなかった |
 
-- Workers の中でも同じかは、Step 6 で確かめる（[ログインの印](#ログインの印) の「まだ確かめていないこと」）
+- Workers の中でも、ミドルウェアで付けた Cookie が届いた（使い捨てブランチ、2026-12-13。[ログインの印](#ログインの印) の「確かめた結果」）
+- `deps.py` が `request.state` に置いた印を、ミドルウェアが読めた（fastapi 0.165.2・`TestClient`、2026-12-16）。印を置かなかったリクエストでは、`getattr(request.state, "session_extended", False)` が `False` になる
+
+### ログインの部品（Step 6）
+
+Step 6 で作った、ログインに関わる部品の一覧。ホテルにたとえると、フロント（`pages.py`）・出口の係（`app.py` のミドルウェア）・道具係（`deps.py`）・本人確認の担当（`auth.py`）・台帳（`db.py`）に分かれる。
+
+| ファイル | 中身 | すること |
+|---|---|---|
+| `db.py` | `find_user_by_login_name`・`update_login_failures`・`add_session`・`find_session`・`extend_session`・`delete_session`・`delete_expired_sessions` | `users`・`sessions` を読み書きする SQL。期限切れの境目は `expires_at <= now` |
+| `auth.py` | `authenticate` | ログイン名（`.lower()` してから探す）とパスワードを確かめる。いない・待たせ中のときも、にせのハッシュ（`DUMMY_HASH`。回数は本物と同じ・ソルトとハッシュは全部 0）を 1 回計算してから `LoginFailedError`。待たせ中は `locked_until > now`。失敗回数が 0 のときは書きこまない |
+|  | `create_session` | 期限切れの行を消してから、`secrets.token_urlsafe(32)`（43 文字）の札を作り、SHA-256（`hash_token`）だけを表に保存して、札そのものを返す |
+|  | `check_session` | 札がない・表にない・期限切れなら `NotLoggedInError`。あれば行（`user_id`・`expires_at`）を返す |
+|  | `extend_session_if_due` | 「今 + 30 日 − 今の期限」が 1 日以上なら、期限を「今 + 30 日」に延ばして `True` を返す（1 日 1 回まで） |
+|  | `logout` | 札の行を消す。札がない・表にないときは何もしない |
+| `workers_parts.py` | `D1DB`（`first`・`all`・`run`・`batch`）・`pbkdf2` | D1 を窓口の形に包む（UNIQUE の `JsException` は `DuplicateError` に直す）。Web Crypto の PBKDF2 |
+| `entry.py` | `app.state.make_db`・`app.state.pbkdf2` | Workers 専用の部品を棚に置く（[Workers でしか動かないものの置き場所](#workers-でしか動かないものの置き場所)） |
+| `deps.py` | `get_db`・`get_pbkdf2`・`get_pepper`・`get_now` | リクエストごとの道具。ペッパーがない・空なら `RuntimeError`（500） |
+|  | `get_current_user` | Cookie の札を `check_session` で確かめて `user_id` を渡す。延ばす日なら延ばして、`request.state.session_extended = True` を置く |
+|  | `SESSION_COOKIE`・`LOGIN_URL`・`set_session_cookie`・`delete_session_cookie` | Cookie の名前・ログイン画面の URL・Cookie を付ける／消す関数（`HttpOnly`・`Secure`・`SameSite=Lax`・`Path=/`・`Max-Age` 30 日はここだけで決める） |
+| `app.py` | `reject_cross_site_requests` | CSRF の係（[CSRF の守り方](#csrf-の守り方)） |
+|  | `extend_session_cookie` | 印（`session_extended`）があれば、出口で同じ札の Cookie を 30 日で付けなおす |
+|  | `redirect_to_login` | `NotLoggedInError` の受け止め係。`/login` へ移す（303） |
+| `pages.py` | `GET /login`・`POST /login` | ログイン画面を出す。ログインする（成功なら札の Cookie を付けて `/` へ 303、失敗なら「ログイン名かパスワードがちがいます」と打ったログイン名を入れて出しなおす） |
+|  | `GET /` | トップページ（タイムライン。日記の一覧は Step 8）。`get_current_user` でログイン必須 |
+|  | `POST /logout` | 札の行と Cookie を消して `/login` へ 303 |
+| `templates/` | `login.html`・`timeline.html` | ログイン画面・トップページ（ログアウトのボタン） |
+
+| 決めたこと | 理由 |
+|---|---|
+| `SESSION_COOKIE`・`LOGIN_URL`・Cookie を付ける／消す関数は `deps.py` に置く | `app.py` と `pages.py` の両方で使う。`app.py` に置くと、`pages.py` → `app.py` → `pages.py` のぐるぐる import になる。`auth.py`（ルール）は Cookie を知らない |
+| `pages.py` は `APIRouter` に URL を書き、`app.py` が `app.include_router(pages.router)` でつなぐ | `pages.py` から `app` を import しないため（上と同じ、ぐるぐる import を避ける） |
+| 新しい札の Cookie は `POST /login` で、延ばした Cookie はミドルウェアで付ける | ログインの返事は自分で作るので直接付けられる。延ばすのはどの画面でも起きるので、出口でまとめて付ける（[Cookie の延ばし方](#cookie-の延ばし方)） |
+| Cookie を消すときも、付けるときと同じ設定（`Secure`・`HttpOnly`・`SameSite`・`Path`）で送る | ブラウザは名前と `Path` が同じ Cookie を上書きする。`Secure` の Cookie は、`Secure` の返事でないと上書きを断るブラウザもある |
+| `POST /logout` では `get_current_user` を使わず、Cookie から札を直接読む | 延ばす日にログアウトすると、`get_current_user` が印を置き、ミドルウェアが消したはずの Cookie を付けなおしてしまう（テストでわざと付けて確かめた） |
+| ログアウトはその端末の札だけ消す。ほかの端末（相手の iPhone など）はログインしたまま | 全部切るのはパスワード変更・全部切るコマンドの役目（Step 13） |
+| ログインの失敗は `pages.py` の `try` / `except LoginFailedError` で受け止める。`NotLoggedInError` は `app.py` の受け止め係 | `LoginFailedError` はログインの URL でしか起きない。`NotLoggedInError` はどの画面でも起きる |
+| ログイン失敗のときの番号は 200 | ブラウザはどの番号でも画面を出す。フォームをまちがえたときに 200 で出しなおすのは、よくある形 |
+| フォームの値は `Annotated[str, Form()] = ""` で受け取る | 欄がない・空のときに、英語の 422 にせず、ふつうの「ちがいます」を出す（空の文字も、`= ""` がないと「ない」扱いで 422 になった） |
+
+#### 試した結果（手元の Workers・`pywrangler dev`・wrangler 4.171.1、2026-12-16〜12-22）
+
+| 試したこと | 結果 |
+|---|---|
+| `D1DB` の `first`・`all` が、`SqliteDB` と同じ形（ふつうの `dict`・`list`）を返すか | 同じだった。見つからないときは `None`・空のリスト |
+| `D1DB` の `run` | `{"last_row_id": …, "changes": …}` を返した。`last_row_id` が意味を持つのは INSERT のあとだけ（UPDATE のあとは前の INSERT の番号のまま） |
+| UNIQUE・CHECK・外部キーに引っかかったとき | UNIQUE だけ `DuplicateError` になり、CHECK・外部キーは `JsException` のまま |
+| `D1DB` の `batch` で 2 つ目が失敗したとき | 1 つ目もなかったことになった |
+| `PEPPER` がない・空のとき | どちらも 500（`RuntimeError: PEPPER が設定されていません`）。ダミーの値を置くと通った |
+| `src/templates/login.html` が Workers に送られて読めるか | 読めた（`GET /login` が 200 の HTML） |
+| ブラウザ（PC の Chrome）でログイン・ログアウト | まちがえるとメッセージが出て、正しいとトップページへ移り、`session` の Cookie（`HttpOnly`・`Secure`・30 日）ができた。ログアウトで Cookie が消え、`/` を開くと `/login` へ移った |
+
+まだ確かめていないこと（Step 6 を公開したあと）: 本番の「自分」の `Origin`（[CSRF の守り方](#csrf-の守り方) の 3）・iPhone の Safari で次の日もログインしたままか（[ログインの印](#ログインの印) の 1）
 
 ### 運用のコマンド（`scripts/`）
 
@@ -1814,9 +1900,10 @@ tests/
 ├── test_entries.py
 ├── test_auth.py
 ├── test_db.py           # SQL のくせがある所だけ
+├── test_deps.py         # 下ごしらえ係（Depends）と Cookie を付ける・消す関数
 ├── test_pages.py        # ↓ URL のテスト（TestClient）
 ├── test_api.py
-├── test_app.py          # エラーの出し分け・Cookie のミドルウェア・エラーの記録
+├── test_app.py          # エラーの出し分け・Cookie のミドルウェア・CSRF・エラーの記録
 ├── test_d1.py           # ↓ scripts/ のファイルと 1 対 1
 ├── test_create_account.py
 └── test_deploy_config.py # ↓ 設定のファイル（ci.yml の deploy ジョブ・wrangler.jsonc）
@@ -1842,7 +1929,7 @@ tests/
 | `tests/sqlite_db.py` を、`conftest.py` とテストから `from sqlite_db import ...` で読む（`__init__.py` なし） | 読めた。ruff も通った |
 | `[tool.pytest]`（pytest 9 の書き方）に `anyio_mode = "auto"` を書き、`conftest.py` に `async def` の fixture を置く | 効いた。わざとまちがえると失敗した |
 
-- `pywrangler dev` で手で確かめることの一覧（[何をテストするか](#何をテストするか)）は、テストのファイルではないので、置き場所は `workers_parts.py` を作るときに決める（Step 4 では作らなかった）
+- `pywrangler dev` で手で確かめることの一覧（[何をテストするか](#何をテストするか)）は、ファイルにせず、確かめた結果をこの design.md の「試した結果」に書く（Step 6 で決めた。[ログインの部品](#ログインの部品step-6) の試した結果）
 
 ## 環境構成
 
