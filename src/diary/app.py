@@ -1,5 +1,5 @@
 from fastapi import FastAPI
-from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import PlainTextResponse, RedirectResponse
 
 from diary import pages
 from diary.deps import LOGIN_URL, SESSION_COOKIE, set_session_cookie
@@ -61,8 +61,3 @@ async def extend_session_cookie(request, call_next):
 async def redirect_to_login(request, exc):
     """ログインしていない（NotLoggedInError）なら、ログイン画面へ移動させる。"""
     return RedirectResponse(LOGIN_URL, status_code=303)
-
-
-@app.get("/", response_class=HTMLResponse)
-async def index():
-    return "<h1>ふたりの日記</h1>"

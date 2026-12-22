@@ -34,8 +34,10 @@ def with_env(asgi_app, **values):
 def test_response_has_security_headers():
     client = TestClient(app, base_url="https://testserver")
 
-    response = client.get("/")
+    # ログインのいらない画面で見る（/ はログイン必須でデータベースが要る）
+    response = client.get("/login")
 
+    assert response.status_code == 200
     assert "content-security-policy" in response.headers
     assert "x-content-type-options" in response.headers
     assert "referrer-policy" in response.headers
@@ -47,7 +49,9 @@ def test_development_omits_hsts():
         with_env(app, APP_ENV="development"), base_url="https://testserver"
     )
 
-    response = client.get("/")
+    response = client.get("/login")
+
+    assert response.status_code == 200
 
     assert "strict-transport-security" not in response.headers
     assert "content-security-policy" in response.headers

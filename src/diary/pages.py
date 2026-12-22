@@ -11,6 +11,7 @@ from fastapi.templating import Jinja2Templates
 from diary import auth
 from diary.deps import (
     LOGIN_URL,
+    get_current_user,
     get_db,
     get_now,
     get_pbkdf2,
@@ -58,3 +59,12 @@ async def login(
     response = RedirectResponse("/", status_code=303)
     set_session_cookie(response, token)
     return response
+
+
+@router.get("/", response_class=HTMLResponse)
+async def timeline(
+    request: Request,
+    user_id: Annotated[int, Depends(get_current_user)],
+):
+    """タイムライン（トップページ）。ログインしていなければログイン画面へ。日記の一覧は Step 8 で作る。"""
+    return templates.TemplateResponse(request, "timeline.html", {})

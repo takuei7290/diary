@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -221,4 +221,70 @@ async def test_login_is_refused_while_locked_even_with_right_password(db, login_
 
     assert response.status_code == 200
     assert f'<p role="alert">{LOGIN_FAILED_MESSAGE}</p>' in response.text
+    assert "set-cookie" not in response.headers
+
+
+async def logged_in_cookie(db, login_client):
+    """hanako でログインして、ブラウザ役に札を覚えさせる。"""
+    await add_user(db)
+    post_login(login_client, {"login_name": "hanako", "password": PASSWORD})
+
+
+def test_timeline_without_login_goes_to_login_page(login_client):
+    response = login_client.get("/", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login"
+
+
+def test_timeline_with_unknown_token_goes_to_login_page(login_client):
+    response = login_client.get(
+        "/", headers={"Cookie": "session=unknown-token"}, follow_redirects=False
+    )
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login"
+
+
+async def test_timeline_after_login_shows_page_with_logout_button(db, login_client):
+    await logged_in_cookie(db, login_client)
+
+    response = login_client.get("/", follow_redirects=False)
+
+    assert response.status_code == 200
+    assert "<h1>ふたりの日記</h1>" in response.text
+    assert '<form method="post" action="/logout">' in response.text
+    assert "ログアウト" in response.text
+
+
+async def test_login_then_follow_redirect_reaches_timeline(db, login_client):
+    await add_user(db)
+
+    response = login_client.post(
+        "/login",
+        data={"login_name": "hanako", "password": PASSWORD},
+        headers=SAME_ORIGIN,
+    )
+
+    assert response.status_code == 200
+    assert str(response.url) == "https://testserver/"
+    assert '<form method="post" action="/logout">' in response.text
+
+
+async def test_timeline_next_day_extends_cookie(db, login_client):
+    await logged_in_cookie(db, login_client)
+    app.dependency_overrides[get_now] = lambda: NOW + timedelta(days=1)
+
+    response = login_client.get("/", follow_redirects=False)
+
+    assert response.status_code == 200
+    assert "Max-Age=2592000" in response.headers["set-cookie"]
+
+
+async def test_timeline_same_day_does_not_set_cookie(db, login_client):
+    await logged_in_cookie(db, login_client)
+
+    response = login_client.get("/", follow_redirects=False)
+
+    assert response.status_code == 200
     assert "set-cookie" not in response.headers
